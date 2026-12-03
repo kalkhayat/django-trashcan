@@ -9,6 +9,7 @@
         },
         "EXCLUDE": ["sessions.*"],      # wins over MODELS; replaces DEFAULT_EXCLUDE
         "KEEP_DAYS": 30,                # None: keep until deleted by hand
+        "EXCLUDE_FIELDS": {"accounts.User": ["password"]},  # never kept in snapshots
     }
 
 The most specific pattern gives the options: "app.Model", then "app.*", then "*".
@@ -59,6 +60,9 @@ class Registry:
         self.warn_rows = config.get("WARN_ROWS", DEFAULT_WARN_ROWS)
         # Delete the stored files of items deleted for good (no live row using them).
         self.purge_files = bool(config.get("PURGE_FILES", False))
+        self.exclude_fields = {
+            label.lower(): set(names) for label, names in config.get("EXCLUDE_FIELDS", {}).items()
+        }
         self._cache = {}
 
     def options_for(self, model):
@@ -71,6 +75,17 @@ class Registry:
 
     def is_listed(self, model):
         return self.options_for(model) is not None
+
+    def excluded_attnames(self, model):
+        """Columns of `model` never kept in snapshots (EXCLUDE_FIELDS)."""
+        names = self.exclude_fields.get(model._meta.label_lower)
+        if not names:
+            return frozenset()
+        return frozenset(
+            f.attname
+            for f in model._meta.local_concrete_fields
+            if f.name in names or f.attname in names
+        )
 
     def keep_days_for(self, label):
         """Days an item whose root is `label` stays in the trash; None for ever. The

@@ -76,7 +76,42 @@ def check_settings(app_configs=None, **kwargs):
     for label in config.get("EXCLUDE", ()):
         _check_label(label, "TRASHCAN['EXCLUDE']", errors)
     _check_keep_days(config.get("KEEP_DAYS"), "TRASHCAN['KEEP_DAYS']", errors)
+    _check_keep_days(config.get("WARN_ROWS"), "TRASHCAN['WARN_ROWS']", errors)
+    if not isinstance(config.get("PURGE_FILES", False), bool):
+        errors.append(Error("TRASHCAN['PURGE_FILES'] must be True or False.", id="trashcan.E007"))
+    _check_exclude_fields(config.get("EXCLUDE_FIELDS", {}), errors)
     return errors
+
+
+def _check_exclude_fields(exclude_fields, errors):
+    if not isinstance(exclude_fields, dict):
+        errors.append(
+            Error("TRASHCAN['EXCLUDE_FIELDS'] must be a dict of lists.", id="trashcan.E006")
+        )
+        return
+    for label, names in exclude_fields.items():
+        try:
+            model = apps.get_model(label)
+        except (LookupError, ValueError):
+            errors.append(
+                Error(
+                    f"TRASHCAN['EXCLUDE_FIELDS'] names {label!r}, which is not a model.",
+                    id="trashcan.E006",
+                )
+            )
+            continue
+        known = {f.name for f in model._meta.local_concrete_fields} | {
+            f.attname for f in model._meta.local_concrete_fields
+        }
+        unknown = sorted(set(names) - known)
+        if unknown:
+            errors.append(
+                Error(
+                    f"TRASHCAN['EXCLUDE_FIELDS'][{label!r}] names fields {label} does not have "
+                    f"as its own columns: {', '.join(unknown)}.",
+                    id="trashcan.E006",
+                )
+            )
 
 
 MIDDLEWARE = "trashcan.middleware.TrashcanMiddleware"

@@ -26,11 +26,16 @@ class SnapshotEncoder(DjangoJSONEncoder):
         return super().default(o)
 
 
-def fetch_rows(model, pks, using):
-    """The current rows of `model` with these primary keys, as snapshot rows."""
+def fetch_rows(model, pks, using, exclude=frozenset()):
+    """The current rows of `model` with these primary keys, as snapshot rows, without
+    the `exclude` columns."""
     meta = model._meta
     pk_attname = meta.pk.attname
-    attnames = [field.attname for field in meta.local_concrete_fields]
+    attnames = [
+        field.attname
+        for field in meta.local_concrete_fields
+        if field.attname not in exclude or field.attname == pk_attname
+    ]
     manager = model._base_manager.db_manager(using)
     pks = sorted(pks, key=str)
     rows = []

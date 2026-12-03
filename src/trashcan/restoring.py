@@ -168,9 +168,10 @@ class _Plan:
                     label,
                     raw["pk"],
                 )
+        excluded = set(item.snapshot.get("excluded", {}).get(label, ()))
         for attname, model_field in by_attname.items():
-            if model_field.primary_key or attname in raw["fields"]:
-                continue
+            if model_field.primary_key or attname in raw["fields"] or attname in excluded:
+                continue  # an excluded column comes back as the model's default
             optional = model_field.null or model_field.has_default() or model_field.has_db_default()
             if not optional and (label, attname, "required") not in self._seen:
                 self._seen.add((label, attname, "required"))

@@ -11,6 +11,8 @@ __all__ = [
     "bypass",
     "check_restore",
     "empty_trash",
+    "forget",
+    "hard_delete",
     "restore",
     "was_trashed",
 ]
@@ -26,7 +28,7 @@ _RESTORING = {
 }
 
 
-_PURGE = {"empty_trash"}
+_PURGE = {"empty_trash", "forget", "hard_delete"}
 
 
 def __getattr__(name):

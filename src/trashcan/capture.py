@@ -157,9 +157,10 @@ def _deleted_rows(collector, roots):
         for model, pks in _keys(forced).items():
             if model in db_sources:
                 keys[model] |= pks
+    registry = get_registry()
     rows = {}
     for model, pks in keys.items():
-        for row in fetch_rows(model, pks, using):
+        for row in fetch_rows(model, pks, using, registry.excluded_attnames(model)):
             rows[(model, row["pk"])] = row
     return rows
 
@@ -458,6 +459,16 @@ def _describe(root, model):
     return (text or f"{model._meta.verbose_name} {root.pk}")[:255]
 
 
+def _excluded(registry, keys):
+    """{model label: [attnames]} left out of this item's rows by EXCLUDE_FIELDS."""
+    excluded = {}
+    for model in {model for model, _pk in keys}:
+        attnames = registry.excluded_attnames(model)
+        if attnames:
+            excluded[model._meta.label_lower] = sorted(attnames)
+    return excluded
+
+
 def _user_name(user):
     if user is None:
         return ""
@@ -495,7 +506,12 @@ def _save_items(collector):
             model_label=model._meta.label_lower,
             object_id=str(object_id),
             label=_describe(root, model),
-            snapshot={"version": SNAPSHOT_VERSION, "rows": snapshot_rows, "unlinked": []},
+            snapshot={
+                "version": SNAPSHOT_VERSION,
+                "rows": snapshot_rows,
+                "unlinked": [],
+                "excluded": _excluded(registry, keys),
+            },
             row_count=len(snapshot_rows),
             database=using,
             parent=parent,
