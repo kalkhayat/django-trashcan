@@ -14,25 +14,30 @@ delete for good from one admin page. Models don't need any changes.
 | # | Topic | Decision |
 |---|---|---|
 | D1 | Name | `django-trashcan`, imported as `trashcan` (`django-trash` and `django-recyclebin` already exist on PyPI, both abandoned). |
-| D2 | Support | Django 5.2 LTS and 6.0; Python 3.11+. |
+| D2 | Support | Django 5.2 LTS, 6.0 and 6.1; Python 3.11+ (Django 6.x needs 3.12+). 4.2 LTS and Python 3.10 were end-of-life by Dec 2026. |
 | D3 | Hook | Wrap `django.db.models.deletion.Collector.delete`, installed in `AppConfig.ready()`. Every ORM delete passes through it and sees the whole cascade at once. |
 | D4 | Unlisted root | If an unlisted model's delete cascades into listed models, trash it anyway. The entry holds the whole cascade, the root included, so it can be restored. |
 | D5 | Bulk delete | One trash entry per deleted root object, so items can be restored one at a time. The cascade is split per root when the snapshot is taken. |
 | D6 | License | MIT. |
 | D7 | Repository | `kalkhayat/django-trashcan`, private for now. |
+| D8 | Snapshot rows | `{"model": "app.model", "pk": ..., "fields": {attname: value}}`, holding each model's own concrete columns. Multi-table parents are rows of their own. Rows are read again in bulk with `QuerySet.values()` on the base manager, because the Collector often holds pk-only instances. Values are stored as JSON (`DjangoJSONEncoder`, with bytes as base64); each field's `to_python()` reads them back. |
+| D9 | Entry model | `TrashItem` keeps the root as `model_label` + `object_id` (no content type FK, so an entry outlives its model). It also holds `label` (`str(root)` at deletion), `snapshot`, `row_count`, `database`, `parent` (the entry of an enclosing delete) and `deleted_at`. |
+| D10 | Settings | `MODELS` is a dict or list of `app.Model`, `app.*` or `*`; the most specific pattern gives the options. `EXCLUDE` wins over `MODELS` and replaces the default exclusions (admin log, permissions, content types, sessions). The trashcan's own models and auto-created M2M tables are never listed. Mistakes are reported by system checks `trashcan.E001`–`E005`. |
 
 ## Problems to solve, one by one
 
 ### A. Catching deletes
-1. **Hook (D3).** Details:
+1. ✅ **Hook (D3).** Done: `src/trashcan/capture.py`, `tests/test_capture.py`. Details:
    - `collector.origin` (the instance or queryset that started the delete) gives the root.
    - The single-object shortcut in `Collector.delete` runs with no transaction, so the wrapper opens its own `atomic()`.
    - The trashcan's own models are never trashed.
    - A delete started inside a `pre_delete` handler gets its own entry, linked to the outer one.
    - A startup check fails loudly if Django's `Collector.delete` changes shape.
-2. **Fast deletes.** `collector.fast_deletes` are querysets deleted without loading rows (auto M2M rows, cascades without signals). Read them into the snapshot first.
-3. **Deletes outside the ORM.** `_raw_delete`, raw SQL and TRUNCATE can't be caught. Document this. `trashcan.bypass()` allows intentional hard deletes.
-4. **Transactions.** The snapshot is saved in the same transaction as the delete, so a rollback leaves no entry behind.
+2. ✅ **Fast deletes.** `collector.fast_deletes` are querysets deleted without loading rows (auto M2M rows, cascades without signals). They are read into the snapshot first.
+   - Splitting a bulk delete per root (D5) runs one extra collection per root object, which is costly for very large deletes. See 17.
+3. **Deletes outside the ORM.** `_raw_delete`, raw SQL and TRUNCATE can't be caught. Document this. `trashcan.bypass()` (done) allows intentional hard deletes.
+4. ✅ **Transactions.** The snapshot is saved in the same transaction as the delete, so a rollback leaves no entry behind.
+20. ✅ **Database-level on_delete (Django 6.1).** `DB_CASCADE` rows are deleted by the database, so the Collector never sees them. Each root is collected again with `force_collection=True` to find them. `DB_SET_NULL` / `DB_SET_DEFAULT` rows go with problem 6. Django refuses to mix database and Python `on_delete` in one chain.
 
 ### B. Snapshot contents
 5. Serializer JSON of every row in the cascade, M2M links, and the parent and child rows of multi-table inheritance.
@@ -57,7 +62,7 @@ delete for good from one admin page. Models don't need any changes.
 16. **Expiry:** global and per-model `keep_days`, a `trashcan_empty` management command, and an optional Celery task.
 17. **Large cascades:** compressed snapshots, and a warning above a configurable row count.
 18. **Several databases:** an entry lives in the same database as the deleted rows.
-19. **CI and release:** a test matrix of Django 5.2 / 6.0 × Python × SQLite / PostgreSQL / MySQL in GitHub Actions; PyPI trusted publishing.
+19. **CI and release:** GitHub Actions already tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL. Still to add: MySQL, and PyPI trusted publishing.
 
 ## Phases
 1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13).
