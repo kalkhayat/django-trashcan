@@ -49,7 +49,7 @@ delete for good from one admin page. Models don't need any changes.
    - A startup check fails loudly if Django's `Collector.delete` changes shape.
 2. ✅ **Fast deletes.** `collector.fast_deletes` are querysets deleted without loading rows (auto M2M rows, cascades without signals). They are read into the snapshot first.
    - Splitting a bulk delete per root (D5) runs one extra collection per root object, which is costly for very large deletes. See 17.
-3. **Deletes outside the ORM.** `_raw_delete`, raw SQL and TRUNCATE can't be caught. Document this. `trashcan.bypass()` (done) allows intentional hard deletes.
+3. ✅ **Deletes outside the ORM.** Documented in the README ("What is not caught"). `trashcan.bypass()` allows intentional hard deletes.
 4. ✅ **Transactions.** The snapshot is saved in the same transaction as the delete, so a rollback leaves no entry behind.
 20. ✅ **Database-level on_delete (Django 6.1).** `DB_CASCADE` rows are deleted by the database, so the Collector never sees them. Each root is collected again with `force_collection=True` to find them. `DB_SET_NULL` / `DB_SET_DEFAULT` rows go with problem 6. Django refuses to mix database and Python `on_delete` in one chain.
 
@@ -78,7 +78,7 @@ Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
 16. ✅ **Expiry** (D21). Done: `purge.py`, `management/commands/trashcan_empty.py`, `tasks.py`, `tests/test_expiry.py`.
 17. ✅ **Large cascades** (D20). Done: `capture.py`, `tests/test_large.py`. Still open: looking for parents in the trash on restore (D12) and `hard_delete` (8) scan entries in Python.
 18. ✅ **Several databases** (D24). Done: `capture.py`, `checks.py`, `admin.py`, `tests/test_databases.py`.
-19. **CI and release:** GitHub Actions tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL 17 and MySQL 8.4 (all green; MySQL restores work through ordered inserts and Django's constraint-check switch). Still to add: PyPI trusted publishing.
+19. **CI and release:** Release workflow ready (`.github/workflows/release.yml`: a `v*` tag builds and publishes to PyPI by trusted publishing, after checking the tag matches the version); CHANGELOG started; the built wheel passes a smoke test in a fresh project. Waiting on: the decision to publish, PyPI trusted-publisher setup, and making the repository public. GitHub Actions tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL 17 and MySQL 8.4 (all green; MySQL restores work through ordered inserts and Django's constraint-check switch). Still to add: PyPI trusted publishing.
 
 ## Phases
 1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13). Done except purge, which goes with 16.

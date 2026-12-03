@@ -67,8 +67,17 @@ Your own file cleanup code can ask `trashcan.was_trashed(instance)` and skip tho
 rows. When an item is deleted for good, `trashcan.signals.purged` lists its files; with
 `PURGE_FILES = True` the files no live row still uses are deleted.
 
-Only deletes made through the ORM are caught: `obj.delete()`, `queryset.delete()`, the
-admin, and the cascades they start. Raw SQL and `QuerySet._raw_delete()` are not.
+## What is not caught
+
+Only deletes made through the Django ORM are kept: `obj.delete()`, `queryset.delete()`,
+the admin, and the cascades they start (on Django 6.1, database-level cascades too).
+These go straight past the trash:
+
+- raw SQL (`DELETE`, `TRUNCATE`), `cursor.execute()`, and `QuerySet._raw_delete()`;
+- `QuerySet.update()`: an update is not a delete, so overwritten values are not kept;
+- deletes in a database whose routers keep the trash table out (system check
+  `trashcan.W002` names it);
+- anything inside `with trashcan.bypass():`.
 
 > Status: pre-release; the core, the admin, expiry, files and privacy work. See
 > [docs/PLAN.md](docs/PLAN.md).
