@@ -13,8 +13,12 @@ What a Collector knows, and what is done about it:
   so rows are read again, in bulk, with QuerySet.values().
 - collector.fast_deletes holds querysets Django deletes without loading: they are read
   before they go.
+- collector.field_updates holds the rows SET_NULL / SET_DEFAULT / SET() unlink instead
+  of deleting: they are recorded with the value they had ("was") and, read back after the
+  delete, the value they were given ("set_to"), so a restore can link them again.
 - Django 6.1 database-level on_delete (DB_CASCADE...) deletes rows the Collector never
-  sees: a second collection with force_collection=True finds them.
+  sees: a second collection with force_collection=True finds them. DB_SET_NULL and
+  DB_SET_DEFAULT rows are found by querying the relations that point to deleted rows.
 """
 
 import inspect
@@ -28,7 +32,7 @@ from django.db.models.deletion import Collector
 
 from trashcan.conf import get_registry
 from trashcan.context import current_outer_item, is_bypassed, outer_items
-from trashcan.serialization import SNAPSHOT_VERSION, fetch_rows
+from trashcan.serialization import CHUNK_SIZE, SNAPSHOT_VERSION, fetch_rows
 
 logger = logging.getLogger("trashcan")
 
@@ -70,9 +74,11 @@ def delete(self):
     if is_bypassed() or not _may_apply(self):
         return _original_delete(self)
     with transaction.atomic(using=self.using):
-        items = _save_items(self)
+        items, unlinked = _save_items(self)
         with outer_items(items):
-            return _original_delete(self)
+            result = _original_delete(self)
+        _record_unlinked(unlinked, self.using)
+        return result
 
 
 delete._trashcan = True
@@ -174,32 +180,149 @@ def _group(collector):
 
 # --- database-level on_delete (Django 6.1+) ---------------------------------------------
 
-_db_cascade_cache = None
+_db_relations_cache = None
 
 
-def _db_cascade_relations():
-    global _db_cascade_cache
-    if _db_cascade_cache is None:
+def _db_relations():
+    """(cascade sources, cascade targets, {target: [unlinking fields]}) of the project's
+    database-level on_delete relations."""
+    global _db_relations_cache
+    if _db_relations_cache is None:
         from django.apps import apps
 
-        sources, targets = set(), set()
+        sources, targets, unlinking = set(), set(), defaultdict(list)
         if _DatabaseOnDelete is not None:
             for model in apps.get_models(include_auto_created=True):
-                for field in model._meta.concrete_fields:
-                    remote = field.remote_field
-                    if remote and isinstance(getattr(remote, "on_delete", None), _DatabaseOnDelete):
+                for field in model._meta.local_concrete_fields:
+                    on_delete = getattr(field.remote_field, "on_delete", None)
+                    if not isinstance(on_delete, _DatabaseOnDelete):
+                        continue
+                    target = field.remote_field.model._meta.concrete_model
+                    if on_delete.forced_collector is not None:  # DB_CASCADE
                         sources.add(model._meta.concrete_model)
-                        targets.add(remote.model._meta.concrete_model)
-        _db_cascade_cache = (frozenset(sources), frozenset(targets))
-    return _db_cascade_cache
+                        targets.add(target)
+                    else:  # DB_SET_NULL, DB_SET_DEFAULT
+                        unlinking[target].append(field)
+        _db_relations_cache = (frozenset(sources), frozenset(targets), dict(unlinking))
+    return _db_relations_cache
 
 
 def _db_cascade_sources():
-    return _db_cascade_relations()[0]
+    return _db_relations()[0]
 
 
 def _db_cascade_targets():
-    return _db_cascade_relations()[1]
+    return _db_relations()[1]
+
+
+def _db_unlinking_fields():
+    return _db_relations()[2]
+
+
+# --- rows unlinked rather than deleted (SET_NULL, SET_DEFAULT, SET(), DB_SET_*) ---------
+
+
+def _chunks(values):
+    values = list(values)
+    for start in range(0, len(values), CHUNK_SIZE):
+        yield values[start : start + CHUNK_SIZE]
+
+
+def _target_values(field, target, pks, using):
+    """The values `field` holds when it points to these deleted rows of `target`."""
+    target_field = field.target_field
+    if target_field.primary_key:
+        return set(pks)
+    manager = target._base_manager.db_manager(using)
+    values = set()
+    for batch in _chunks(pks):
+        values.update(manager.filter(pk__in=batch).values_list(target_field.attname, flat=True))
+    return values
+
+
+def _unlinked(collector, deleted):
+    """Rows the delete will unlink, not deleting them: [{model, pk, field, was, _field}]."""
+    using = collector.using
+    candidates = defaultdict(set)  # field: {pk}
+    for (field, _value), batches in collector.field_updates.items():
+        for objs in batches:
+            if isinstance(objs, models.QuerySet):
+                candidates[field].update(objs.values_list("pk", flat=True))
+            else:
+                candidates[field].update(obj.pk for obj in objs)
+
+    deleted_by_model = defaultdict(set)
+    for model, pk in deleted:
+        deleted_by_model[model].add(pk)
+    for target, fields in _db_unlinking_fields().items():
+        if target not in deleted_by_model:
+            continue
+        for field in fields:
+            values = _target_values(field, target, deleted_by_model[target], using)
+            manager = field.model._base_manager.db_manager(using)
+            for batch in _chunks(values):
+                candidates[field].update(
+                    manager.filter(**{f"{field.attname}__in": batch}).values_list("pk", flat=True)
+                )
+
+    found = []
+    for field, pks in candidates.items():
+        model = field.model._meta.concrete_model
+        pks = [pk for pk in pks if (model, pk) not in deleted]  # going anyway
+        manager = field.model._base_manager.db_manager(using)
+        for batch in _chunks(pks):
+            for pk, was in manager.filter(pk__in=batch).values_list("pk", field.attname):
+                if was is not None:
+                    found.append(
+                        {
+                            "model": model._meta.label_lower,
+                            "pk": pk,
+                            "field": field.attname,
+                            "was": was,
+                            "_field": field,
+                        }
+                    )
+    return found
+
+
+def _owner_key(unlink):
+    """(model label, target attname or "pk", value): the deleted row it pointed to."""
+    target_field = unlink["_field"].target_field
+    label = target_field.model._meta.concrete_model._meta.label_lower
+    attname = "pk" if target_field.primary_key else target_field.attname
+    return (label, attname, unlink["was"])
+
+
+def _row_keys(rows, attnames):
+    for row in rows:
+        yield (row["model"], "pk", row["pk"])
+        for attname in attnames:
+            if attname in row["fields"]:
+                yield (row["model"], attname, row["fields"][attname])
+
+
+def _record_unlinked(unlinked, using):
+    """After the delete: what each unlinked row was set to, saved on its entry."""
+    if not unlinked:
+        return
+    from trashcan.models import TrashItem
+
+    by_field = defaultdict(dict)  # field: {pk: [unlink]}
+    for item, unlink in unlinked:
+        by_field[unlink["_field"]].setdefault(unlink["pk"], []).append((item, unlink))
+    changed = {}
+    for field, by_pk in by_field.items():
+        manager = field.model._base_manager.db_manager(using)
+        for batch in _chunks(by_pk):
+            for pk, value in manager.filter(pk__in=batch).values_list("pk", field.attname):
+                for item, unlink in by_pk[pk]:
+                    entry = {k: v for k, v in unlink.items() if k != "_field"}
+                    entry["set_to"] = value
+                    item.snapshot["unlinked"].append(entry)
+                    changed[item.pk] = item
+    for item in changed.values():
+        item.snapshot["unlinked"].sort(key=lambda u: (u["model"], str(u["pk"]), u["field"]))
+    TrashItem.objects.using(using).bulk_update(changed.values(), ["snapshot"])
 
 
 # --- saving the entries -----------------------------------------------------------------
@@ -221,8 +344,13 @@ def _save_items(collector):
     registry = get_registry()
     using = collector.using
     parent = current_outer_item()
+    groups = _group(collector)
+    deleted = set().union(*(rows for _root, rows in groups))
+    unlinked = _unlinked(collector, deleted)
+    target_attnames = {key[1] for key in map(_owner_key, unlinked)} - {"pk"}
+    owners = {}  # deleted row key: its entry
     items = []
-    for root, rows in _group(collector):
+    for root, rows in groups:
         if not any(registry.is_listed(model) for model, _pk in rows):
             continue  # nothing listed in this root's cascade: deleted for good
         by_model = defaultdict(set)
@@ -242,7 +370,7 @@ def _save_items(collector):
             model_label=model._meta.label_lower,
             object_id=str(object_id),
             label=_describe(root, model),
-            snapshot={"version": SNAPSHOT_VERSION, "rows": snapshot_rows},
+            snapshot={"version": SNAPSHOT_VERSION, "rows": snapshot_rows, "unlinked": []},
             row_count=len(snapshot_rows),
             database=using,
             parent=parent,
@@ -253,4 +381,10 @@ def _save_items(collector):
             extra={"item": item.pk, "model": item.model_label, "rows": item.row_count},
         )
         items.append(item)
-    return items
+        for key in _row_keys(snapshot_rows, target_attnames):
+            owners.setdefault(key, item)
+
+    # Each unlinked row goes with the entry of the row it pointed to. One that pointed
+    # into a cascade nothing listed was in stays unlinked for good.
+    pending = [(owners[_owner_key(u)], u) for u in unlinked if _owner_key(u) in owners]
+    return items, pending

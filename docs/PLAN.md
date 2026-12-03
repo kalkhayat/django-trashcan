@@ -23,6 +23,7 @@ delete for good from one admin page. Models don't need any changes.
 | D8 | Snapshot rows | `{"model": "app.model", "pk": ..., "fields": {attname: value}}`, holding each model's own concrete columns. Multi-table parents are rows of their own. Rows are read again in bulk with `QuerySet.values()` on the base manager, because the Collector often holds pk-only instances. Values are stored as JSON (`DjangoJSONEncoder`, with bytes as base64); each field's `to_python()` reads them back. |
 | D9 | Entry model | `TrashItem` keeps the root as `model_label` + `object_id` (no content type FK, so an entry outlives its model). It also holds `label` (`str(root)` at deletion), `snapshot`, `row_count`, `database`, `parent` (the entry of an enclosing delete) and `deleted_at`. |
 | D10 | Settings | `MODELS` is a dict or list of `app.Model`, `app.*` or `*`; the most specific pattern gives the options. `EXCLUDE` wins over `MODELS` and replaces the default exclusions (admin log, permissions, content types, sessions). The trashcan's own models and auto-created M2M tables are never listed. Mistakes are reported by system checks `trashcan.E001`–`E005`. |
+| D11 | Unlinked rows | `snapshot["unlinked"]` lists the rows a delete unlinked instead of deleting: `{"model", "pk", "field": attname, "was", "set_to"}`. `was` is read before the delete; `set_to` is read back after it, so `SET()`, `SET_DEFAULT` and `DB_SET_DEFAULT` record what really happened. Each goes with the entry of the deleted row it pointed to, by pk or by `to_field`. Rows deleted in the same cascade are not listed. |
 
 ## Problems to solve, one by one
 
@@ -41,7 +42,7 @@ delete for good from one admin page. Models don't need any changes.
 
 ### B. Snapshot contents
 5. Serializer JSON of every row in the cascade, M2M links, and the parent and child rows of multi-table inheritance.
-6. **`SET_NULL` / `SET_DEFAULT`** (`collector.field_updates`, sometimes unevaluated querysets). Record which rows were unlinked, and re-link them on restore only if they still point at nothing.
+6. ✅ **`SET_NULL` / `SET_DEFAULT` / `SET()` / `DB_SET_*`** (D11). Done: `capture.py`, `tests/test_unlinked.py`. Sources are `collector.field_updates` (sometimes querysets not yet evaluated), plus, on Django 6.1, queries on the database-level unlinking relations that point to deleted rows. Restore side (13): re-link a row only if its field still equals `set_to`, otherwise leave it and report it.
 7. **Who deleted it.** Middleware stores the request user in a context variable. Elsewhere (shell, workers) use `with trashcan.actor(user):`, or record no one.
 8. **Sensitive data.** `EXCLUDE_FIELDS` keeps chosen fields out of snapshots. `trashcan.hard_delete(obj)` deletes for real, for erasure requests.
 

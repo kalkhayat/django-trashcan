@@ -1,5 +1,5 @@
 """Models covering the shapes a delete can take. Listed in tests/settings.py: Post,
-Payload, Restaurant, Category. Not listed: Author, Comment, Tag, Note, Place."""
+Payload, Restaurant, Category, Folder. Not listed: everything else."""
 
 from django.db import models
 
@@ -18,6 +18,7 @@ class Tag(models.Model):
 class Post(models.Model):
     author = models.ForeignKey(Author, on_delete=models.CASCADE, null=True, related_name="posts")
     title = models.CharField(max_length=100)
+    slug = models.SlugField(null=True, blank=True, unique=True)
     tags = models.ManyToManyField(Tag, blank=True, related_name="posts")
 
     def __str__(self):
@@ -31,6 +32,25 @@ class Comment(models.Model):
 
 class Note(models.Model):
     post = models.ForeignKey(Post, on_delete=models.SET_NULL, null=True, related_name="notes")
+    author = models.ForeignKey(Author, on_delete=models.CASCADE, null=True, related_name="notes")
+
+
+class Mention(models.Model):
+    """Points to a post by slug, not by pk."""
+
+    post = models.ForeignKey(
+        Post, to_field="slug", on_delete=models.SET_NULL, null=True, related_name="mentions"
+    )
+
+
+def default_post():
+    return Post.objects.get_or_create(title="Default", slug="default")[0].pk
+
+
+class Pin(models.Model):
+    post = models.ForeignKey(
+        Post, on_delete=models.SET_DEFAULT, default=default_post, related_name="pins"
+    )
 
 
 class Payload(models.Model):
@@ -70,3 +90,8 @@ if hasattr(models, "DB_CASCADE"):  # Django 6.1+
     class File(models.Model):
         folder = models.ForeignKey(Folder, on_delete=models.DB_CASCADE, related_name="files")
         name = models.CharField(max_length=100)
+
+    class Shortcut(models.Model):
+        folder = models.ForeignKey(
+            Folder, on_delete=models.DB_SET_NULL, null=True, related_name="shortcuts"
+        )
