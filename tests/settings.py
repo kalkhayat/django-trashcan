@@ -12,7 +12,10 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "trashcan",
     "tests.testapp",
+    "django_cleanup.apps.CleanupConfig",  # last, as its docs ask
 ]
+
+MEDIA_ROOT = "/tmp/trashcan-tests-media"  # each test that stores files sets its own
 
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -58,6 +61,7 @@ TRASHCAN = {
         "testapp.Payload": {"keep_days": 7},
         "testapp.Restaurant": {},
         "testapp.Category": {},
+        "testapp.Document": {},
         "testapp.Folder": {},  # Django 6.1+ only (database-level on_delete)
     },
 }

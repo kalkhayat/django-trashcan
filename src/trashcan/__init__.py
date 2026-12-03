@@ -1,6 +1,6 @@
 """django-trashcan: one recycle bin for your whole Django project."""
 
-from trashcan.context import actor, bypass
+from trashcan.context import actor, bypass, was_trashed
 
 __all__ = [
     "Problem",
@@ -12,6 +12,7 @@ __all__ = [
     "check_restore",
     "empty_trash",
     "restore",
+    "was_trashed",
 ]
 __version__ = "0.1.0.dev0"
 

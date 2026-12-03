@@ -57,6 +57,8 @@ class Registry:
         self.keep_days = config.get("KEEP_DAYS", DEFAULT_KEEP_DAYS)
         # A trash item with more rows logs a "trashcan.large_item" warning (None: never).
         self.warn_rows = config.get("WARN_ROWS", DEFAULT_WARN_ROWS)
+        # Delete the stored files of items deleted for good (no live row using them).
+        self.purge_files = bool(config.get("PURGE_FILES", False))
         self._cache = {}
 
     def options_for(self, model):

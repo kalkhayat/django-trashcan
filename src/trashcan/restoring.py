@@ -33,6 +33,7 @@ from django.core.exceptions import ValidationError
 from django.db import connections, transaction
 from django.db.models import Q
 
+from trashcan.context import restoring
 from trashcan.models import TrashItem
 from trashcan.serialization import CHUNK_SIZE
 from trashcan.signals import restored
@@ -524,7 +525,8 @@ def restore(item, *, with_parents=False):
         connection.check_constraints(table_names=sorted(tables))
         relinked = _relink(plan.items, using, plan.warnings)
 
-        TrashItem.objects.using(using).filter(pk__in=[i.pk for i in plan.items]).delete()
+        with restoring():  # the rows are back: their files stay
+            TrashItem.objects.using(using).filter(pk__in=[i.pk for i in plan.items]).delete()
         for restored_item in plan.items:
             restored.send(sender=TrashItem, item=restored_item, using=using)
     return RestoreResult(

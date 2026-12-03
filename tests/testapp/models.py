@@ -75,6 +75,16 @@ class Payload(models.Model):
     happened_at = models.DateTimeField(null=True)
 
 
+class Document(models.Model):
+    """Its file must outlive the delete: django-cleanup is installed in the tests."""
+
+    title = models.CharField(max_length=100)
+    file = models.FileField(upload_to="docs/")
+
+    def __str__(self):
+        return self.title
+
+
 class Place(models.Model):
     name = models.CharField(max_length=100)
 

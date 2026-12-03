@@ -74,7 +74,11 @@ def delete(self):
     if is_bypassed() or not _may_apply(self):
         return _original_delete(self)
     with transaction.atomic(using=self.using):
-        items, unlinked = _save_items(self)
+        items, unlinked, kept = _save_items(self)
+        for model, instances in self.data.items():
+            for obj in instances:
+                if (model._meta.concrete_model, obj.pk) in kept:
+                    obj._trashcan_trashed = True  # see context.was_trashed()
         with outer_items(items):
             result = _original_delete(self)
         _record_unlinked(unlinked, self.using)
@@ -473,7 +477,7 @@ def _save_items(collector):
     warn_rows = registry.warn_rows
     target_attnames = {key[1] for key in map(_owner_key, unlinked)} - {"pk"}
     owners = {}  # deleted row key: its entry
-    items = []
+    items, kept = [], set()
     for root, rows in groups:
         if not any(registry.is_listed(model) for model, _pk in rows):
             continue  # nothing listed in this root's cascade: deleted for good
@@ -509,10 +513,11 @@ def _save_items(collector):
             extra={"item": item.pk, "model": item.model_label, "rows": item.row_count},
         )
         items.append(item)
+        kept |= rows
         for key in _row_keys(snapshot_rows, target_attnames):
             owners.setdefault(key, item)
 
     # Each unlinked row goes with the entry of the row it pointed to. One that pointed
     # into a cascade nothing listed was in stays unlinked for good.
     pending = [(owners[_owner_key(u)], u) for u in unlinked if _owner_key(u) in owners]
-    return items, pending
+    return items, pending, kept

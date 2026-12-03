@@ -33,6 +33,7 @@ delete for good from one admin page. Models don't need any changes.
 | D19 | Migrations | Until the first release, `0001_initial` is regenerated rather than adding migrations. |
 | D20 | Large deletes | A delete reads its rows once, in bulk, and splits them per root in memory by following the relations a delete spreads along (CASCADE, DB_CASCADE, multi-table parent links). Collecting each root again is only a fallback, for rows linked in a way it can't follow (generic relations). Two roots sharing a cascaded row end up in one entry. 100 posts with 2 comments each: 613 → 118 queries, mostly one insert per entry. Snapshots aren't compressed (PostgreSQL already compresses large `jsonb` values). An entry over `WARN_ROWS` rows (default 10,000; `None` turns it off) logs a `trashcan.large_item` warning. |
 | D21 | Expiry | An item stays `keep_days` of its root model when that model is listed and has one, otherwise `KEEP_DAYS` (default 30; `None` keeps items until deleted by hand). Computed when emptying, not stored, so a changed setting applies to items already in the trash. `trashcan.empty_trash(using=None, now=None, dry_run=False)`, `manage.py trashcan_empty [--dry-run] [--database]`, and an optional Celery task `trashcan.empty_trash` (`trashcan.tasks`). The admin shows the date each item goes. |
+| D22 | Files | Files of trashed rows stay until their item is deleted for good. django-cleanup is handled out of the box: a file it is about to delete for a trashed row is kept, through its `cleanup_pre_delete` signal, with no patching. Other handlers check `trashcan.was_trashed(instance)`. When an item is deleted for good (in the admin, by `empty_trash`, or in code), `trashcan.signals.purged` lists its files after commit, and with `PURGE_FILES = True` (default `False`: Django itself never deletes files) the files no live row uses are deleted. Restoring never purges. |
 | D15 | Datetimes | Snapshots keep microseconds: `DjangoJSONEncoder` alone cuts datetimes and times to milliseconds. |
 
 ## Problems to solve, one by one
@@ -57,7 +58,7 @@ delete for good from one admin page. Models don't need any changes.
 8. **Sensitive data.** `EXCLUDE_FIELDS` keeps chosen fields out of snapshots. `trashcan.hard_delete(obj)` deletes for real, for erasure requests.
 
 ### C. Stored files
-9. Files must outlive the delete until the entry is purged. Provide `trashcan.is_trashing()` for file-cleanup handlers, an integration for django-cleanup, and a `purged` signal for when files may go.
+9. ✅ **Stored files** (D22). Done: `files.py`, `tests/test_files.py` (with django-cleanup installed).
 
 ### D. Restore
 Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
