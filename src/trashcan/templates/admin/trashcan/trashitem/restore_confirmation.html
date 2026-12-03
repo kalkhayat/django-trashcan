@@ -1,0 +1,54 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }} trashcan-restore{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate "Home" %}</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  &rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  &rsaquo; {% translate "Restore" %}
+</div>
+{% endblock %}
+
+{% block content %}
+  {% for item, report in reports %}
+    <h2>{{ item }} <small>({{ item.model_name }}, {% blocktranslate count rows=item.row_count %}{{ rows }} row{% plural %}{{ rows }} rows{% endblocktranslate %})</small></h2>
+    {% if report.ok %}
+      <p>{% translate "Can be restored." %}</p>
+    {% else %}
+      <p class="errornote">{% translate "Cannot be restored now:" %}</p>
+      <ul>{% for problem in report.problems %}<li>{{ problem.message }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if report.warnings %}
+      <ul class="messagelist">{% for warning in report.warnings %}<li class="warning">{{ warning.message }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if with_parents and report.items|length > 1 %}
+      <p>{% translate "Also restored, as these rows need them:" %}
+        {% for other in report.items %}{% if other.pk != item.pk %}“{{ other }}”{% if not forloop.last %}, {% endif %}{% endif %}{% endfor %}
+      </p>
+    {% endif %}
+  {% endfor %}
+
+  <form method="post">{% csrf_token %}
+    {% if not single %}
+      {% for item, report in reports %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ item.pk }}">{% endfor %}
+      <input type="hidden" name="action" value="{{ action }}">
+    {% endif %}
+    <input type="hidden" name="with_parents" value="{{ with_parents|yesno:'1,0' }}">
+    <input type="hidden" name="post" value="yes">
+    {% if restorable %}
+      <input type="submit" value="{% blocktranslate count count=restorable %}Yes, restore it{% plural %}Yes, restore these {{ count }}{% endblocktranslate %}">
+    {% endif %}
+    <a href="{% url opts|admin_urlname:'changelist' %}" class="button cancel-link">{% translate "Back to the trash" %}</a>
+  </form>
+
+  {% if needs_parents and single %}
+    <form method="post">{% csrf_token %}
+      <input type="hidden" name="with_parents" value="1">
+      <input type="hidden" name="post" value="yes">
+      <p><input type="submit" value="{% translate 'Restore it with the items it needs' %}"></p>
+    </form>
+  {% endif %}
+{% endblock %}

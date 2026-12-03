@@ -1,12 +1,13 @@
 """django-trashcan: one recycle bin for your whole Django project."""
 
-from trashcan.context import bypass
+from trashcan.context import actor, bypass
 
 __all__ = [
     "Problem",
     "RestoreError",
     "RestoreReport",
     "RestoreResult",
+    "actor",
     "bypass",
     "check_restore",
     "restore",

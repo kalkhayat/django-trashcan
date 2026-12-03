@@ -1,7 +1,8 @@
 """System checks for the TRASHCAN setting (run by `manage.py check` and at startup)."""
 
 from django.apps import apps
-from django.core.checks import Error, Tags, register
+from django.conf import settings
+from django.core.checks import Error, Tags, Warning, register
 
 from trashcan.conf import MODEL_OPTIONS, raw_config
 
@@ -76,3 +77,19 @@ def check_settings(app_configs=None, **kwargs):
         _check_label(label, "TRASHCAN['EXCLUDE']", errors)
     _check_keep_days(config.get("KEEP_DAYS"), "TRASHCAN['KEEP_DAYS']", errors)
     return errors
+
+
+MIDDLEWARE = "trashcan.middleware.TrashcanMiddleware"
+
+
+@register()
+def check_middleware(app_configs=None, **kwargs):
+    if MIDDLEWARE in getattr(settings, "MIDDLEWARE", ()):
+        return []
+    return [
+        Warning(
+            f"{MIDDLEWARE} is not in MIDDLEWARE, so trash items will not record who deleted them.",
+            hint="Add it after django.contrib.auth.middleware.AuthenticationMiddleware.",
+            id="trashcan.W001",
+        )
+    ]

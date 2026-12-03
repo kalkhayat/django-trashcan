@@ -27,6 +27,10 @@ delete for good from one admin page. Models don't need any changes.
 | D12 | Restore | `trashcan.check_restore(item)` reports problems and warnings without writing; `trashcan.restore(item, with_parents=False)` restores everything or raises `RestoreError(problems)`. Both are also methods on `TrashItem`. Rows go back as `loaddata` does (`save_base(raw=True)`): parents first, foreign key checks deferred to the end, then unlinked rows re-linked and the entries deleted, and `trashcan.signals.restored` is sent. The trash item is locked (`select_for_update`), so two people can't restore it at once. |
 | D13 | Schema drift | Snapshots are compared with the current models field by field, not by migration state. A column removed since is dropped with a warning (`field_removed`); a column added since needs `null`, a default or a database default (`field_required`); a value that no longer converts is `value_invalid`; a model gone is `model_missing`. A rename shows up as a removed column plus an added one. |
 | D14 | Refusals | Problems block a restore: `database_missing`, `model_missing`, `field_required`, `value_invalid`, `pk_taken`, `unique_taken` (unique fields, `unique_together`, unconditional unique constraints), `parent_missing`, `parent_in_trash` (names the other item; `with_parents=True` restores it too), `item_gone`. Warnings don't: `field_removed`, `link_skipped` (a many-to-many link to a row gone since is left out), `relink_skipped` (an unlinked row changed since is left alone). |
+| D16 | Who deleted it | `TrashItem.deleted_by` (a user FK with no database constraint, so the trash may live in another database than the users) and `deleted_by_name`, which survives the user's own deletion. `TrashcanMiddleware` (sync and async) records the signed-in user for the request, loaded only when something is trashed; elsewhere use `with trashcan.actor(user):`. System check `trashcan.W001` warns when the middleware is missing. |
+| D17 | Permissions | `TrashItem` has only `view` and `delete` permissions, plus `restore_trashitem`. Staff also only see items whose root model they may delete (`app.delete_model`); superusers see everything, including items of models removed since. |
+| D18 | Admin | One read-only "Trash items" page: filters by model, date and who deleted it, plus search. An item's page shows whether it can be restored (problems and warnings), every row grouped by model (first 50 per model), and the rows that will be linked again. Actions: "Restore selected items", "…with the items they need", and Django's delete for good. Every restore shows a confirmation page with each item's report first. |
+| D19 | Migrations | Until the first release, `0001_initial` is regenerated rather than adding migrations. |
 | D15 | Datetimes | Snapshots keep microseconds: `DjangoJSONEncoder` alone cuts datetimes and times to milliseconds. |
 
 ## Problems to solve, one by one
@@ -47,7 +51,7 @@ delete for good from one admin page. Models don't need any changes.
 ### B. Snapshot contents
 5. Serializer JSON of every row in the cascade, M2M links, and the parent and child rows of multi-table inheritance.
 6. ✅ **`SET_NULL` / `SET_DEFAULT` / `SET()` / `DB_SET_*`** (D11). Done: `capture.py`, `tests/test_unlinked.py`. Sources are `collector.field_updates` (sometimes querysets not yet evaluated), plus, on Django 6.1, queries on the database-level unlinking relations that point to deleted rows. Restore side (13): re-link a row only if its field still equals `set_to`, otherwise leave it and report it.
-7. **Who deleted it.** Middleware stores the request user in a context variable. Elsewhere (shell, workers) use `with trashcan.actor(user):`, or record no one.
+7. ✅ **Who deleted it** (D16). Done: `middleware.py`, `context.py`, `tests/test_admin.py`.
 8. **Sensitive data.** `EXCLUDE_FIELDS` keeps chosen fields out of snapshots. `trashcan.hard_delete(obj)` deletes for real, for erasure requests.
 
 ### C. Stored files
@@ -63,8 +67,8 @@ Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
    - Looking for parents in the trash scans the other entries of that database in Python. That's fine for now; see 17.
 
 ### E. Admin and permissions
-14. One admin page: filter by model, user and date; a preview of the snapshot; restore and delete-for-good actions.
-15. Permissions: `view_trashitem`, a custom `restore_trashitem`, and `delete_trashitem`. Staff only see entries for models they could delete themselves.
+14. ✅ **Admin page** (D18). Done: `admin.py` and its templates.
+15. ✅ **Permissions** (D17). Done: `permissions.py`.
 
 ### F. Operations
 16. **Expiry:** global and per-model `keep_days`, a `trashcan_empty` management command, and an optional Celery task.
@@ -74,6 +78,6 @@ Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
 
 ## Phases
 1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13). Done except purge, which goes with 16.
-2. Admin and permissions (14, 15, 7).
+2. Admin and permissions (14, 15, 7). Done.
 3. Files, privacy, expiry (8, 9, 16, 17).
 4. Release (18, 19, docs, PyPI).

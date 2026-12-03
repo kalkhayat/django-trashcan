@@ -30,8 +30,8 @@ from django.db import DEFAULT_DB_ALIAS, models, transaction
 from django.db.models import deletion
 from django.db.models.deletion import Collector
 
-from trashcan.conf import get_registry
-from trashcan.context import current_outer_item, is_bypassed, outer_items
+from trashcan.conf import NEVER_LISTED_APPS, get_registry
+from trashcan.context import current_actor, current_outer_item, is_bypassed, outer_items
 from trashcan.serialization import CHUNK_SIZE, SNAPSHOT_VERSION, fetch_rows
 
 logger = logging.getLogger("trashcan")
@@ -245,6 +245,8 @@ def _unlinked(collector, deleted):
     using = collector.using
     candidates = defaultdict(set)  # field: {pk}
     for (field, _value), batches in collector.field_updates.items():
+        if field.model._meta.app_label in NEVER_LISTED_APPS:
+            continue  # a deleted user's trash items lose deleted_by: nothing to restore
         for objs in batches:
             if isinstance(objs, models.QuerySet):
                 candidates[field].update(objs.values_list("pk", flat=True))
@@ -338,12 +340,20 @@ def _describe(root, model):
     return (text or f"{model._meta.verbose_name} {root.pk}")[:255]
 
 
+def _user_name(user):
+    if user is None:
+        return ""
+    name = user.get_username() if hasattr(user, "get_username") else str(user)
+    return name[:255]
+
+
 def _save_items(collector):
     from trashcan.models import TrashItem
 
     registry = get_registry()
     using = collector.using
     parent = current_outer_item()
+    user = current_actor()
     groups = _group(collector)
     deleted = set().union(*(rows for _root, rows in groups))
     unlinked = _unlinked(collector, deleted)
@@ -374,6 +384,8 @@ def _save_items(collector):
             row_count=len(snapshot_rows),
             database=using,
             parent=parent,
+            deleted_by_id=user.pk if user else None,
+            deleted_by_name=_user_name(user),
         )
         item.save(using=using)
         logger.info(
