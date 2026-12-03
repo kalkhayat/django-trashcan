@@ -7,6 +7,7 @@ to_python() reads them back on restore.
 """
 
 import base64
+import datetime as dt
 
 from django.core.serializers.json import DjangoJSONEncoder
 
@@ -16,6 +17,9 @@ CHUNK_SIZE = 500  # pk__in batches, under every backend's parameter limit
 
 class SnapshotEncoder(DjangoJSONEncoder):
     def default(self, o):
+        # DjangoJSONEncoder cuts datetimes and times to milliseconds: keep microseconds.
+        if isinstance(o, dt.datetime | dt.time):
+            return o.isoformat()
         if isinstance(o, bytes | memoryview):
             # BinaryField.to_python() reads base64 text back into bytes.
             return base64.b64encode(bytes(o)).decode("ascii")

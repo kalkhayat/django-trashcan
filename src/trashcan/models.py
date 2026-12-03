@@ -35,3 +35,13 @@ class TrashItem(models.Model):
 
     def __str__(self):
         return self.label
+
+    def check_restore(self, *, with_parents=False):
+        from trashcan.restoring import check_restore
+
+        return check_restore(self, with_parents=with_parents)
+
+    def restore(self, *, with_parents=False):
+        from trashcan.restoring import restore
+
+        return restore(self, with_parents=with_parents)

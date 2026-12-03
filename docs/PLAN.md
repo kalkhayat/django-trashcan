@@ -24,6 +24,10 @@ delete for good from one admin page. Models don't need any changes.
 | D9 | Entry model | `TrashItem` keeps the root as `model_label` + `object_id` (no content type FK, so an entry outlives its model). It also holds `label` (`str(root)` at deletion), `snapshot`, `row_count`, `database`, `parent` (the entry of an enclosing delete) and `deleted_at`. |
 | D10 | Settings | `MODELS` is a dict or list of `app.Model`, `app.*` or `*`; the most specific pattern gives the options. `EXCLUDE` wins over `MODELS` and replaces the default exclusions (admin log, permissions, content types, sessions). The trashcan's own models and auto-created M2M tables are never listed. Mistakes are reported by system checks `trashcan.E001`–`E005`. |
 | D11 | Unlinked rows | `snapshot["unlinked"]` lists the rows a delete unlinked instead of deleting: `{"model", "pk", "field": attname, "was", "set_to"}`. `was` is read before the delete; `set_to` is read back after it, so `SET()`, `SET_DEFAULT` and `DB_SET_DEFAULT` record what really happened. Each goes with the entry of the deleted row it pointed to, by pk or by `to_field`. Rows deleted in the same cascade are not listed. |
+| D12 | Restore | `trashcan.check_restore(item)` reports problems and warnings without writing; `trashcan.restore(item, with_parents=False)` restores everything or raises `RestoreError(problems)`. Both are also methods on `TrashItem`. Rows go back as `loaddata` does (`save_base(raw=True)`): parents first, foreign key checks deferred to the end, then unlinked rows re-linked and the entries deleted, and `trashcan.signals.restored` is sent. The trash item is locked (`select_for_update`), so two people can't restore it at once. |
+| D13 | Schema drift | Snapshots are compared with the current models field by field, not by migration state. A column removed since is dropped with a warning (`field_removed`); a column added since needs `null`, a default or a database default (`field_required`); a value that no longer converts is `value_invalid`; a model gone is `model_missing`. A rename shows up as a removed column plus an added one. |
+| D14 | Refusals | Problems block a restore: `database_missing`, `model_missing`, `field_required`, `value_invalid`, `pk_taken`, `unique_taken` (unique fields, `unique_together`, unconditional unique constraints), `parent_missing`, `parent_in_trash` (names the other item; `with_parents=True` restores it too), `item_gone`. Warnings don't: `field_removed`, `link_skipped` (a many-to-many link to a row gone since is left out), `relink_skipped` (an unlinked row changed since is left alone). |
+| D15 | Datetimes | Snapshots keep microseconds: `DjangoJSONEncoder` alone cuts datetimes and times to milliseconds. |
 
 ## Problems to solve, one by one
 
@@ -50,10 +54,13 @@ delete for good from one admin page. Models don't need any changes.
 9. Files must outlive the delete until the entry is purged. Provide `trashcan.is_trashing()` for file-cleanup handlers, an integration for django-cleanup, and a `purged` signal for when files may go.
 
 ### D. Restore
-10. **Unique clashes:** a value was reused since the delete.
-11. **Missing FK targets:** a parent was deleted later, perhaps into the trash. Offer to restore both together.
-12. **Schema drift:** store the migration state with each snapshot, check it before restoring, and ignore fields that have been removed.
-13. **Signals:** restore saves with `raw=True`, plus a `restored` signal of our own. Version 1 checks everything first, then restores fully or refuses with a clear reason.
+Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
+10. ✅ **Unique clashes:** a reused primary key or unique value stops the restore.
+11. ✅ **Missing FK targets:** named, and taken from the trash with `with_parents=True`.
+12. ✅ **Schema drift:** checked field by field (D13); no migration state is stored.
+13. ✅ **Signals:** saves send `raw=True`, then `trashcan.signals.restored`. Everything is checked first; then all of it is restored, or nothing.
+   - Still to check on MySQL, which cannot defer foreign key checks (see 19).
+   - Looking for parents in the trash scans the other entries of that database in Python. That's fine for now; see 17.
 
 ### E. Admin and permissions
 14. One admin page: filter by model, user and date; a preview of the snapshot; restore and delete-for-good actions.
@@ -66,7 +73,7 @@ delete for good from one admin page. Models don't need any changes.
 19. **CI and release:** GitHub Actions already tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL. Still to add: MySQL, and PyPI trusted publishing.
 
 ## Phases
-1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13).
+1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13). Done except purge, which goes with 16.
 2. Admin and permissions (14, 15, 7).
 3. Files, privacy, expiry (8, 9, 16, 17).
 4. Release (18, 19, docs, PyPI).
