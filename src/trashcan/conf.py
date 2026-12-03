@@ -30,6 +30,7 @@ DEFAULT_EXCLUDE = (
     "sessions.*",
 )
 DEFAULT_KEEP_DAYS = 30
+DEFAULT_WARN_ROWS = 10_000
 MODEL_OPTIONS = frozenset({"keep_days"})
 NEVER_LISTED_APPS = frozenset({"trashcan"})
 
@@ -54,6 +55,8 @@ class Registry:
         self.patterns = _normalize_models(config.get("MODELS", {}))
         self.exclude = {label.lower() for label in config.get("EXCLUDE", DEFAULT_EXCLUDE)}
         self.keep_days = config.get("KEEP_DAYS", DEFAULT_KEEP_DAYS)
+        # A trash item with more rows logs a "trashcan.large_item" warning (None: never).
+        self.warn_rows = config.get("WARN_ROWS", DEFAULT_WARN_ROWS)
         self._cache = {}
 
     def options_for(self, model):

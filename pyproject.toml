@@ -62,7 +62,7 @@ skip_covered = true
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["src/trashcan/migrations"]
+extend-exclude = ["src/trashcan/migrations", "tests/testapp/migrations"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "DJ", "PT", "RUF"]

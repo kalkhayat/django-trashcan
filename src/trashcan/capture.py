@@ -139,28 +139,130 @@ def _flatten(keys):
     return {(model, pk) for model, pks in keys.items() for pk in pks}
 
 
-def _group(collector):
-    """[(root or None, {(model, pk)})]: each deleted row in exactly one group."""
-    deleted = _flatten(_keys(collector))
-    roots = _roots(collector)
+def _deleted_rows(collector, roots):
+    """{(model, pk): snapshot row} of every row the delete removes, read in bulk."""
+    using = collector.using
+    keys = _keys(collector)
     db_sources = _db_cascade_sources()
+    if db_sources and roots:
+        # One forced collection finds what database-level cascades remove. It ignores
+        # keep_parents, so only rows of models a database cascade reaches are taken.
+        kwargs = {"force_collection": True} if SUPPORTS_FORCE_COLLECTION else {}
+        forced = Collector(using=using, origin=collector.origin, **kwargs)
+        forced.collect(roots)
+        for model, pks in _keys(forced).items():
+            if model in db_sources:
+                keys[model] |= pks
+    rows = {}
+    for model, pks in keys.items():
+        for row in fetch_rows(model, pks, using):
+            rows[(model, row["pk"])] = row
+    return rows
 
-    if len(roots) == 1 and not db_sources:
-        return [(roots[0], deleted)]
-    if not roots:
-        return [(None, deleted)]
 
+_links_cache = {}
+
+
+def _links(model):
+    """[(field, target model, target attname or "pk", parent link)]: the relations a
+    delete spreads along (CASCADE, DB_CASCADE, multi-table parent links)."""
+    if model not in _links_cache:
+        links = []
+        for field in model._meta.local_concrete_fields:
+            remote = field.remote_field
+            if not field.is_relation or remote is None:
+                continue
+            on_delete = getattr(remote, "on_delete", None)
+            spreads = (
+                on_delete is models.CASCADE
+                or getattr(remote, "parent_link", False)
+                or (
+                    _DatabaseOnDelete is not None
+                    and isinstance(on_delete, _DatabaseOnDelete)
+                    and on_delete.forced_collector is not None
+                )
+            )
+            if spreads:
+                target = field.target_field
+                links.append(
+                    (
+                        field,
+                        target.model._meta.concrete_model,
+                        "pk" if target.primary_key else target.attname,
+                        bool(getattr(remote, "parent_link", False)),
+                    )
+                )
+        _links_cache[model] = links
+    return _links_cache[model]
+
+
+def _partition(roots, rows):
+    """[(root, {(model, pk)})]: rows grouped by the cascading relations between them, one
+    group per root. None when some rows hang on no root (say, through a generic
+    relation): the caller then collects each root again."""
+    up = {key: key for key in rows}
+
+    def find(key):
+        while up[key] != key:
+            up[key] = up[up[key]]
+            key = up[key]
+        return key
+
+    lookups = {}  # (model, attname): {value: key}, for relations by to_field
+    below = set()  # rows deleted because a row they point to is
+    for key, row in rows.items():
+        model = key[0]
+        pk_attname = model._meta.pk.attname
+        for field, target, attname, parent_link in _links(model):
+            value = row["pk"] if field.attname == pk_attname else row["fields"].get(field.attname)
+            if value is None:
+                continue
+            if attname == "pk":
+                other = (target, value)
+            else:
+                if (target, attname) not in lookups:
+                    lookups[(target, attname)] = {
+                        r["fields"].get(attname): k for k, r in rows.items() if k[0] is target
+                    }
+                other = lookups[(target, attname)].get(value)
+            if other is None or other == key or other not in rows:
+                continue
+            a, b = find(key), find(other)
+            if a != b:
+                up[b] = a
+            if not parent_link:  # a parent link goes both ways: it says nothing of rank
+                below.add(key)
+
+    members = defaultdict(set)
+    for key in rows:
+        members[find(key)].add(key)
+    roots_of = defaultdict(list)
+    for root in roots:
+        if _key(root) in rows:
+            roots_of[find(_key(root))].append(root)
+
+    groups = []
+    for group, group_roots in roots_of.items():
+        # A root deleted along with another root (a child category with its parent)
+        # belongs to that one's entry.
+        top = next((r for r in group_roots if _key(r) not in below), group_roots[0])
+        groups.append((top, members[group]))
+    groups.sort(key=lambda g: roots.index(g[0]))
+    stray = [members[g] for g in members if g not in roots_of]
+    if stray:
+        if len(groups) != 1:
+            return None
+        groups[0] = (groups[0][0], groups[0][1].union(*stray))
+    return groups
+
+
+def _group_by_collecting(collector, roots, deleted):
+    """The slow way: collect each root again to see which rows go with it."""
     reach = {}
     for root in roots:
         found = _flatten(_collect(root, collector.using))
-        # A fresh collection ignores keep_parents; keep only rows that really go: those
-        # the delete collected, and those a database-level cascade removes.
-        reach[_key(root)] = {row for row in found if row in deleted or row[0] in db_sources} | {
-            _key(root)
-        }
+        reach[_key(root)] = {row for row in found if row in deleted} | {_key(root)}
 
-    # A root reached from another root (a child category deleted with its parent)
-    # belongs to that one's entry.
     top = [
         root
         for root in roots
@@ -172,10 +274,22 @@ def _group(collector):
         rows = reach[_key(root)] - assigned
         assigned |= rows
         groups.append((root, rows))
-    leftovers = (deleted | set().union(*reach.values())) - assigned
+    leftovers = deleted - assigned
     if leftovers:
         groups[0] = (groups[0][0], groups[0][1] | leftovers)
     return groups
+
+
+def _group(collector):
+    """(rows, [(root or None, {(model, pk)})]): each deleted row in exactly one group."""
+    roots = _roots(collector)
+    rows = _deleted_rows(collector, roots)
+    if not roots:
+        return rows, [(None, set(rows))]
+    groups = _partition(roots, rows)
+    if groups is None:
+        groups = _group_by_collecting(collector, roots, set(rows))
+    return rows, groups
 
 
 # --- database-level on_delete (Django 6.1+) ---------------------------------------------
@@ -354,28 +468,25 @@ def _save_items(collector):
     using = collector.using
     parent = current_outer_item()
     user = current_actor()
-    groups = _group(collector)
-    deleted = set().union(*(rows for _root, rows in groups))
-    unlinked = _unlinked(collector, deleted)
+    all_rows, groups = _group(collector)
+    unlinked = _unlinked(collector, set(all_rows))
+    warn_rows = registry.warn_rows
     target_attnames = {key[1] for key in map(_owner_key, unlinked)} - {"pk"}
     owners = {}  # deleted row key: its entry
     items = []
     for root, rows in groups:
         if not any(registry.is_listed(model) for model, _pk in rows):
             continue  # nothing listed in this root's cascade: deleted for good
-        by_model = defaultdict(set)
-        for model, pk in rows:
-            by_model[model].add(pk)
-        snapshot_rows = []
-        for model in sorted(by_model, key=lambda m: m._meta.label_lower):
-            snapshot_rows.extend(fetch_rows(model, by_model[model], using))
+        keys = sorted(rows, key=lambda k: (k[0]._meta.label_lower, str(k[1])))
+        snapshot_rows = [all_rows[key] for key in keys]
 
         if root is not None:
             model, object_id = root._meta.concrete_model, root.pk
         else:
-            first = snapshot_rows[0] if snapshot_rows else {"pk": ""}
-            model = next((m for m in by_model if registry.is_listed(m)), next(iter(by_model)))
-            object_id = first["pk"]
+            model, object_id = next(
+                ((m, pk) for m, pk in keys if registry.is_listed(m)),
+                keys[0] if keys else (None, ""),
+            )
         item = TrashItem(
             model_label=model._meta.label_lower,
             object_id=str(object_id),
@@ -388,6 +499,11 @@ def _save_items(collector):
             deleted_by_name=_user_name(user),
         )
         item.save(using=using)
+        if warn_rows and item.row_count > warn_rows:
+            logger.warning(
+                "trashcan.large_item",
+                extra={"item": item.pk, "model": item.model_label, "rows": item.row_count},
+            )
         logger.info(
             "trashcan.trashed",
             extra={"item": item.pk, "model": item.model_label, "rows": item.row_count},

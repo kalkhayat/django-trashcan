@@ -1,7 +1,18 @@
 """Models covering the shapes a delete can take. Listed in tests/settings.py: Post,
 Payload, Restaurant, Category, Folder. Not listed: everything else."""
 
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
+
+
+class Label(models.Model):
+    """Attached to anything through a generic relation: no foreign key to follow."""
+
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField()
+    target = GenericForeignKey("content_type", "object_id")
+    text = models.CharField(max_length=100)
 
 
 class Author(models.Model):
@@ -20,6 +31,7 @@ class Post(models.Model):
     title = models.CharField(max_length=100)
     slug = models.SlugField(null=True, blank=True, unique=True)
     tags = models.ManyToManyField(Tag, blank=True, related_name="posts")
+    labels = GenericRelation(Label)
 
     def __str__(self):
         return self.title
