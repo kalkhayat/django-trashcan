@@ -1,0 +1,75 @@
+[project]
+name = "django-trashcan"
+version = "0.1.0.dev0"
+description = "One recycle bin for your whole Django project: restore, or delete for good, anything the ORM deletes."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kareem AlKhayat" }]
+requires-python = ">=3.11"
+dependencies = ["Django>=5.2,<6.2"]
+keywords = ["django", "trash", "recycle bin", "soft delete", "undelete", "restore"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+[project.urls]
+Repository = "https://github.com/kalkhayat/django-trashcan"
+Issues = "https://github.com/kalkhayat/django-trashcan/issues"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trashcan"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-django>=4.9",
+    "coverage[toml]>=7.6",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["trashcan"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["src/trashcan/migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "DJ", "PT", "RUF"]
+ignore = ["RUF012"]  # Django's Meta.ordering, Migration.operations... are class lists
+
+[tool.ruff.lint.per-file-ignores]
+"tests/testapp/models.py" = ["DJ008"]  # some models have no __str__ on purpose
+
+[tool.ruff.lint.isort]
+known-first-party = ["trashcan", "tests"]

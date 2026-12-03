@@ -22,4 +22,14 @@ TRASHCAN = {
 
 > Status: in design. See [docs/PLAN.md](docs/PLAN.md).
 
-Supports Django 5.2 LTS and 6.0, on Python 3.11+.
+Supports Django 5.2 LTS, 6.0 and 6.1, on Python 3.11+.
+
+## Development
+
+```bash
+uv sync                      # Python 3.12 + latest Django, with the dev tools
+uv run pytest                # tests (SQLite)
+uv run ruff check . && uv run ruff format --check .
+DB=postgres uv run --with "psycopg[binary]" pytest   # against PostgreSQL
+uv run --python 3.11 --with "Django~=5.2.0" pytest   # another Python / Django
+```
