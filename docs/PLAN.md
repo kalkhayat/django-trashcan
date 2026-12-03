@@ -1,0 +1,66 @@
+# django-trashcan: plan
+
+Living document: every design decision is recorded here as it is made.
+
+## The idea
+
+Models listed in the `TRASHCAN` setting are never lost to an ORM delete. Before the
+delete runs, the object and its whole cascade are snapshotted into one shared trash
+table, in the same transaction, then the real delete goes ahead. Staff restore or
+delete for good from one admin page. Models don't need any changes.
+
+## Decisions
+
+| # | Topic | Decision |
+|---|---|---|
+| D1 | Name | `django-trashcan`, imported as `trashcan` (`django-trash` and `django-recyclebin` already exist on PyPI, both abandoned). |
+| D2 | Support | Django 5.2 LTS and 6.0; Python 3.11+. |
+| D3 | Hook | Wrap `django.db.models.deletion.Collector.delete`, installed in `AppConfig.ready()`. Every ORM delete passes through it and sees the whole cascade at once. |
+| D4 | Unlisted root | If an unlisted model's delete cascades into listed models, trash it anyway. The entry holds the whole cascade, the root included, so it can be restored. |
+| D5 | Bulk delete | One trash entry per deleted root object, so items can be restored one at a time. The cascade is split per root when the snapshot is taken. |
+| D6 | License | MIT. |
+| D7 | Repository | `kalkhayat/django-trashcan`, private for now. |
+
+## Problems to solve, one by one
+
+### A. Catching deletes
+1. **Hook (D3).** Details:
+   - `collector.origin` (the instance or queryset that started the delete) gives the root.
+   - The single-object shortcut in `Collector.delete` runs with no transaction, so the wrapper opens its own `atomic()`.
+   - The trashcan's own models are never trashed.
+   - A delete started inside a `pre_delete` handler gets its own entry, linked to the outer one.
+   - A startup check fails loudly if Django's `Collector.delete` changes shape.
+2. **Fast deletes.** `collector.fast_deletes` are querysets deleted without loading rows (auto M2M rows, cascades without signals). Read them into the snapshot first.
+3. **Deletes outside the ORM.** `_raw_delete`, raw SQL and TRUNCATE can't be caught. Document this. `trashcan.bypass()` allows intentional hard deletes.
+4. **Transactions.** The snapshot is saved in the same transaction as the delete, so a rollback leaves no entry behind.
+
+### B. Snapshot contents
+5. Serializer JSON of every row in the cascade, M2M links, and the parent and child rows of multi-table inheritance.
+6. **`SET_NULL` / `SET_DEFAULT`** (`collector.field_updates`, sometimes unevaluated querysets). Record which rows were unlinked, and re-link them on restore only if they still point at nothing.
+7. **Who deleted it.** Middleware stores the request user in a context variable. Elsewhere (shell, workers) use `with trashcan.actor(user):`, or record no one.
+8. **Sensitive data.** `EXCLUDE_FIELDS` keeps chosen fields out of snapshots. `trashcan.hard_delete(obj)` deletes for real, for erasure requests.
+
+### C. Stored files
+9. Files must outlive the delete until the entry is purged. Provide `trashcan.is_trashing()` for file-cleanup handlers, an integration for django-cleanup, and a `purged` signal for when files may go.
+
+### D. Restore
+10. **Unique clashes:** a value was reused since the delete.
+11. **Missing FK targets:** a parent was deleted later, perhaps into the trash. Offer to restore both together.
+12. **Schema drift:** store the migration state with each snapshot, check it before restoring, and ignore fields that have been removed.
+13. **Signals:** restore saves with `raw=True`, plus a `restored` signal of our own. Version 1 checks everything first, then restores fully or refuses with a clear reason.
+
+### E. Admin and permissions
+14. One admin page: filter by model, user and date; a preview of the snapshot; restore and delete-for-good actions.
+15. Permissions: `view_trashitem`, a custom `restore_trashitem`, and `delete_trashitem`. Staff only see entries for models they could delete themselves.
+
+### F. Operations
+16. **Expiry:** global and per-model `keep_days`, a `trashcan_empty` management command, and an optional Celery task.
+17. **Large cascades:** compressed snapshots, and a warning above a configurable row count.
+18. **Several databases:** an entry lives in the same database as the deleted rows.
+19. **CI and release:** a test matrix of Django 5.2 / 6.0 × Python × SQLite / PostgreSQL / MySQL in GitHub Actions; PyPI trusted publishing.
+
+## Phases
+1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13).
+2. Admin and permissions (14, 15, 7).
+3. Files, privacy, expiry (8, 9, 16, 17).
+4. Release (18, 19, docs, PyPI).
