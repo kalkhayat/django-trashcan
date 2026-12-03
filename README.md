@@ -24,9 +24,14 @@ TRASHCAN = {
         "shop.*": {},  # every model of an app
         "links.ShareLink": {"keep_days": 7},  # with its own options
     },
-    "KEEP_DAYS": 30,
+    "KEEP_DAYS": 30,  # then deleted for good (None: never)
+    "EXCLUDE_FIELDS": {"auth.User": ["password"]},  # never stored in the trash
+    "PURGE_FILES": False,  # True: delete stored files with the item
 }
 ```
+
+Empty the trash regularly, from cron (`python manage.py trashcan_empty`) or with
+Celery beat (task `trashcan.empty_trash`).
 
 Then run `python manage.py migrate`. Staff with the "view trash items" permission get a
 **Trash items** page in the admin. They see the items of models they may delete, and can
@@ -49,12 +54,24 @@ with trashcan.bypass():  # delete for good, skipping the trash
 
 with trashcan.actor(user):  # name who deletes, outside a request
     obj.delete()
+
+trashcan.empty_trash()  # delete expired items for good
+trashcan.hard_delete(user)  # erase: for good, and out of every trash item
 ```
+
+## Stored files
+
+A trashed row keeps its files, so a restore brings them back. If you use
+[django-cleanup](https://github.com/un1t/django-cleanup), this works out of the box.
+Your own file cleanup code can ask `trashcan.was_trashed(instance)` and skip those
+rows. When an item is deleted for good, `trashcan.signals.purged` lists its files; with
+`PURGE_FILES = True` the files no live row still uses are deleted.
 
 Only deletes made through the ORM are caught: `obj.delete()`, `queryset.delete()`, the
 admin, and the cascades they start. Raw SQL and `QuerySet._raw_delete()` are not.
 
-> Status: in design. See [docs/PLAN.md](docs/PLAN.md).
+> Status: pre-release; the core, the admin, expiry, files and privacy work. See
+> [docs/PLAN.md](docs/PLAN.md).
 
 Supports Django 5.2 LTS, 6.0 and 6.1, on Python 3.11+.
 
