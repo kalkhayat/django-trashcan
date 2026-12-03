@@ -64,3 +64,30 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv run --with "Django~=${{ matrix.django }}.0" --with "psycopg[binary]" pytest -q
+
+  mysql:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        django: ["5.2", "6.0", "6.1"]
+    name: MySQL · Django ${{ matrix.django }}
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: trashcan
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 -pmysql --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DB: mysql
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1  # no floating major tags since v8
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmysqlclient-dev pkg-config
+      - run: uv run --with "Django~=${{ matrix.django }}.0" --with mysqlclient pytest -q

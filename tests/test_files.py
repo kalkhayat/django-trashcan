@@ -9,7 +9,7 @@ from tests.testapp.models import Document
 from trashcan.models import TrashItem
 from trashcan.signals import purged
 
-pytestmark = pytest.mark.django_db(transaction=True)  # files are handled on commit
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "other"])  # on commit
 
 
 @pytest.fixture(autouse=True)

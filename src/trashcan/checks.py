@@ -128,3 +128,34 @@ def check_middleware(app_configs=None, **kwargs):
             id="trashcan.W001",
         )
     ]
+
+
+@register(Tags.database)
+def check_databases(app_configs=None, databases=None, **kwargs):
+    """A database that holds listed models but not the trash table deletes them for good."""
+    from django.db import router
+
+    from trashcan.conf import get_registry
+    from trashcan.models import TrashItem
+
+    registry = get_registry()
+    warnings = []
+    for alias in settings.DATABASES:
+        if router.allow_migrate_model(alias, TrashItem):
+            continue
+        listed = [
+            m._meta.label
+            for m in apps.get_models()
+            if registry.is_listed(m) and router.allow_migrate_model(alias, m)
+        ]
+        if listed:
+            warnings.append(
+                Warning(
+                    f"Database {alias!r} holds models kept in the trash ({', '.join(listed[:3])}"
+                    f"{'…' if len(listed) > 3 else ''}) but not the trash table, so deletes "
+                    f"there are for good.",
+                    hint=f"Let your database routers migrate the trashcan app on {alias!r}.",
+                    id="trashcan.W002",
+                )
+            )
+    return warnings

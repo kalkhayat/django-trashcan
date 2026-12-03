@@ -35,6 +35,7 @@ delete for good from one admin page. Models don't need any changes.
 | D21 | Expiry | An item stays `keep_days` of its root model when that model is listed and has one, otherwise `KEEP_DAYS` (default 30; `None` keeps items until deleted by hand). Computed when emptying, not stored, so a changed setting applies to items already in the trash. `trashcan.empty_trash(using=None, now=None, dry_run=False)`, `manage.py trashcan_empty [--dry-run] [--database]`, and an optional Celery task `trashcan.empty_trash` (`trashcan.tasks`). The admin shows the date each item goes. |
 | D22 | Files | Files of trashed rows stay until their item is deleted for good. django-cleanup is handled out of the box: a file it is about to delete for a trashed row is kept, through its `cleanup_pre_delete` signal, with no patching. Other handlers check `trashcan.was_trashed(instance)`. When an item is deleted for good (in the admin, by `empty_trash`, or in code), `trashcan.signals.purged` lists its files after commit, and with `PURGE_FILES = True` (default `False`: Django itself never deletes files) the files no live row uses are deleted. Restoring never purges. |
 | D23 | Privacy | `EXCLUDE_FIELDS = {"app.Model": ["field", ...]}` keeps columns out of snapshots; the item records which (`snapshot["excluded"]`), and a restore gives them the model's default (a user comes back without a usable password). `trashcan.hard_delete(obj)` deletes for good, skipping the trash, then `trashcan.forget(model, pk)` deletes every item holding the object's row or a row whose foreign key cascades from it. New checks: `trashcan.E006` (`EXCLUDE_FIELDS`), `E007` (`PURGE_FILES`), and `WARN_ROWS` under `E005`. |
+| D24 | Several databases | An item lives in the database of its rows, in the delete's own transaction, and is restored and emptied there. Where the routers keep the trash table out of a database, deletes there go ahead for good with a `trashcan.no_trash_in_database` warning, and system check `trashcan.W002` names that database. The admin gets a "database" filter when there are several; an item's page and its Restore link keep the choice. |
 | D15 | Datetimes | Snapshots keep microseconds: `DjangoJSONEncoder` alone cuts datetimes and times to milliseconds. |
 
 ## Problems to solve, one by one
@@ -67,7 +68,6 @@ Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
 11. ✅ **Missing FK targets:** named, and taken from the trash with `with_parents=True`.
 12. ✅ **Schema drift:** checked field by field (D13); no migration state is stored.
 13. ✅ **Signals:** saves send `raw=True`, then `trashcan.signals.restored`. Everything is checked first; then all of it is restored, or nothing.
-   - Still to check on MySQL, which cannot defer foreign key checks (see 19).
    - Looking for parents in the trash scans the other entries of that database in Python. That's fine for now; see 17.
 
 ### E. Admin and permissions
@@ -77,8 +77,8 @@ Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
 ### F. Operations
 16. ✅ **Expiry** (D21). Done: `purge.py`, `management/commands/trashcan_empty.py`, `tasks.py`, `tests/test_expiry.py`.
 17. ✅ **Large cascades** (D20). Done: `capture.py`, `tests/test_large.py`. Still open: looking for parents in the trash on restore (D12) and `hard_delete` (8) scan entries in Python.
-18. **Several databases:** an entry lives in the same database as the deleted rows.
-19. **CI and release:** GitHub Actions already tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL. Still to add: MySQL, and PyPI trusted publishing.
+18. ✅ **Several databases** (D24). Done: `capture.py`, `checks.py`, `admin.py`, `tests/test_databases.py`.
+19. **CI and release:** GitHub Actions tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL 17 and MySQL 8.4 (all green; MySQL restores work through ordered inserts and Django's constraint-check switch). Still to add: PyPI trusted publishing.
 
 ## Phases
 1. Core: settings, hook, snapshot, restore, purge (problems 1–6, 10–13). Done except purge, which goes with 16.

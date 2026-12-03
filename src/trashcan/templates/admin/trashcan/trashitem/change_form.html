@@ -3,7 +3,8 @@
 
 {% block object-tools-items %}
   {% if can_restore and original %}
-    <li><a href="{% url opts|admin_urlname:'restore' original.pk|admin_urlquote %}">{% translate "Restore" %}</a></li>
+    {% url opts|admin_urlname:'restore' original.pk|admin_urlquote as url_restore %}
+    <li><a href="{% add_preserved_filters url_restore %}">{% translate "Restore" %}</a></li>
   {% endif %}
   {{ block.super }}
 {% endblock %}

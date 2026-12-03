@@ -26,7 +26,7 @@ import logging
 from collections import defaultdict
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db import DEFAULT_DB_ALIAS, models, transaction
+from django.db import DEFAULT_DB_ALIAS, models, router, transaction
 from django.db.models import deletion
 from django.db.models.deletion import Collector
 
@@ -98,10 +98,22 @@ def _may_apply(collector):
     """Cheap test, with no queries: could this delete touch a listed model?"""
     registry = get_registry()
     collected = _collected_models(collector)
-    if any(registry.is_listed(model) for model in collected):
+    applies = any(registry.is_listed(model) for model in collected) or bool(
+        # A database-level cascade may reach listed rows the Collector cannot see.
+        collected & _db_cascade_targets()
+    )
+    return applies and _has_trash(collector.using)
+
+
+def _has_trash(using):
+    """An item lives in the database of its rows, in the same transaction. Where the
+    routers keep the trash table out, deletes go ahead for good (and check W002 says so)."""
+    from trashcan.models import TrashItem
+
+    if router.allow_migrate_model(using, TrashItem):
         return True
-    # A database-level cascade may reach listed rows the Collector cannot see.
-    return bool(collected & _db_cascade_targets())
+    logger.warning("trashcan.no_trash_in_database", extra={"database": using})
+    return False
 
 
 # --- which rows go with which root ------------------------------------------------------

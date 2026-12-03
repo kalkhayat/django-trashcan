@@ -14,7 +14,7 @@ from tests.testapp.models import Author, Payload, Post
 from trashcan.models import TrashItem
 from trashcan.tasks import empty_trash as empty_trash_task
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(databases=["default", "other"])  # empty_trash visits both
 
 # tests/settings.py: Payload keeps 7 days; everything else the default 30.
 

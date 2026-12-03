@@ -1,11 +1,13 @@
 from collections import defaultdict
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponseRedirect
+from django.db import DEFAULT_DB_ALIAS, router
+from django.http import HttpResponseRedirect, QueryDict
 from django.template.defaultfilters import truncatechars
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -40,6 +42,45 @@ def _show(value):
     return "—" if value is None or value == "" else truncatechars(str(value), 60)
 
 
+def _databases():
+    """Database aliases that hold a trash."""
+    return [alias for alias in settings.DATABASES if router.allow_migrate_model(alias, TrashItem)]
+
+
+def _database(request):
+    """The database whose trash the request is about: ?database=, kept by the admin in
+    _changelist_filters on the pages it links to."""
+    alias = request.GET.get("database")
+    if alias is None:
+        alias = QueryDict(request.GET.get("_changelist_filters", "")).get("database")
+    return alias if alias in _databases() else DEFAULT_DB_ALIAS
+
+
+class DatabaseFilter(admin.SimpleListFilter):
+    """Shown only with several databases. TrashItemAdmin.get_queryset does the work."""
+
+    title = _("database")
+    parameter_name = "database"
+
+    def lookups(self, request, model_admin):
+        databases = _databases()
+        return [(alias, alias) for alias in databases] if len(databases) > 1 else []
+
+    def value(self):
+        return super().value() or DEFAULT_DB_ALIAS
+
+    def choices(self, changelist):
+        for lookup, title in self.lookup_choices:
+            yield {
+                "selected": self.value() == lookup,
+                "query_string": changelist.get_query_string({self.parameter_name: lookup}),
+                "display": title,
+            }
+
+    def queryset(self, request, queryset):
+        return queryset
+
+
 class ModelFilter(admin.SimpleListFilter):
     title = _("model")
     parameter_name = "model"
@@ -69,7 +110,7 @@ class TrashItemAdmin(admin.ModelAdmin):
         "row_count",
         "expires_display",
     )
-    list_filter = (ModelFilter, "deleted_at", "deleted_by_name")
+    list_filter = (DatabaseFilter, ModelFilter, "deleted_at", "deleted_by_name")
     search_fields = ("label", "object_id", "deleted_by_name")
     date_hierarchy = "deleted_at"
     actions = ("restore_selected", "restore_selected_with_parents")
@@ -92,7 +133,8 @@ class TrashItemAdmin(admin.ModelAdmin):
     # --- permissions
 
     def get_queryset(self, request):
-        return visible_items(request.user, super().get_queryset(request))
+        queryset = super().get_queryset(request).using(_database(request))
+        return visible_items(request.user, queryset)
 
     def has_add_permission(self, request):
         return False
@@ -294,5 +336,7 @@ class TrashItemAdmin(admin.ModelAdmin):
         with_parents = request.POST.get("with_parents", request.GET.get("with_parents")) == "1"
         if request.method == "POST" and request.POST.get("post") == "yes":
             self._do_restore(request, [item], with_parents)
-            return HttpResponseRedirect(reverse("admin:trashcan_trashitem_changelist"))
+            changelist = reverse("admin:trashcan_trashitem_changelist")
+            filters = request.GET.get("_changelist_filters")
+            return HttpResponseRedirect(f"{changelist}?{filters}" if filters else changelist)
         return self._restore(request, [item], with_parents, single=True)
