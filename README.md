@@ -20,8 +20,8 @@ MIDDLEWARE = [
 
 TRASHCAN = {
     "MODELS": {
-        "blog.Post": {},                      # one model
-        "shop.*": {},                         # every model of an app
+        "blog.Post": {},  # one model
+        "shop.*": {},  # every model of an app
         "links.ShareLink": {"keep_days": 7},  # with its own options
     },
     "KEEP_DAYS": 30,
@@ -40,14 +40,14 @@ import trashcan
 from trashcan.models import TrashItem
 
 item = TrashItem.objects.filter(model_label="blog.post").first()
-report = trashcan.check_restore(item)    # report.ok, report.problems, report.warnings
-trashcan.restore(item)                   # everything back, or RestoreError
+report = trashcan.check_restore(item)  # report.ok, report.problems, report.warnings
+trashcan.restore(item)  # everything back, or RestoreError
 trashcan.restore(item, with_parents=True)  # also the trash items its rows need
 
-with trashcan.bypass():                  # delete for good, skipping the trash
+with trashcan.bypass():  # delete for good, skipping the trash
     obj.delete()
 
-with trashcan.actor(user):               # name who deletes, outside a request
+with trashcan.actor(user):  # name who deletes, outside a request
     obj.delete()
 ```
 
