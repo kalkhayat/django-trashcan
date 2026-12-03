@@ -9,6 +9,7 @@ from django.http import HttpResponseRedirect
 from django.template.defaultfilters import truncatechars
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
+from django.utils import formats, timezone
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
@@ -60,7 +61,14 @@ class ModelFilter(admin.SimpleListFilter):
 
 @admin.register(TrashItem)
 class TrashItemAdmin(admin.ModelAdmin):
-    list_display = ("label", "model_display", "deleted_at", "deleted_by_display", "row_count")
+    list_display = (
+        "label",
+        "model_display",
+        "deleted_at",
+        "deleted_by_display",
+        "row_count",
+        "expires_display",
+    )
     list_filter = (ModelFilter, "deleted_at", "deleted_by_name")
     search_fields = ("label", "object_id", "deleted_by_name")
     date_hierarchy = "deleted_at"
@@ -71,6 +79,7 @@ class TrashItemAdmin(admin.ModelAdmin):
         "object_id",
         "deleted_at",
         "deleted_by_display",
+        "expires_display",
         "parent",
         "restore_report",
         "contents",
@@ -103,6 +112,15 @@ class TrashItemAdmin(admin.ModelAdmin):
     @admin.display(description=_("deleted by"), ordering="deleted_by_name")
     def deleted_by_display(self, obj):
         return obj.deleted_by_name or "—"
+
+    @admin.display(description=_("deleted for good on"))
+    def expires_display(self, obj):
+        expires = obj.expires_at
+        return (
+            formats.date_format(timezone.localtime(expires), "DATE_FORMAT")
+            if expires
+            else _("never")
+        )
 
     @admin.display(description=_("can it be restored?"))
     def restore_report(self, obj):

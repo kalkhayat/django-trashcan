@@ -8,7 +8,7 @@
             "links.ShareLink": {"keep_days": 7},
         },
         "EXCLUDE": ["sessions.*"],      # wins over MODELS; replaces DEFAULT_EXCLUDE
-        "KEEP_DAYS": 30,
+        "KEEP_DAYS": 30,                # None: keep until deleted by hand
     }
 
 The most specific pattern gives the options: "app.Model", then "app.*", then "*".
@@ -69,6 +69,19 @@ class Registry:
 
     def is_listed(self, model):
         return self.options_for(model) is not None
+
+    def keep_days_for(self, label):
+        """Days an item whose root is `label` stays in the trash; None for ever. The
+        root's own keep_days when it is listed, otherwise KEEP_DAYS."""
+        from django.apps import apps
+
+        try:
+            options = self.options_for(apps.get_model(label))
+        except LookupError:
+            options = None
+        if options is not None and options.keep_days is not None:
+            return options.keep_days
+        return self.keep_days
 
     def _resolve(self, meta):
         if meta.app_label in NEVER_LISTED_APPS or meta.auto_created:

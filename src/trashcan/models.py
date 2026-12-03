@@ -1,3 +1,5 @@
+import datetime
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -51,6 +53,14 @@ class TrashItem(models.Model):
 
     def __str__(self):
         return self.label
+
+    @property
+    def expires_at(self):
+        """When the trash is emptied of this item, or None if it is kept for ever."""
+        from trashcan.conf import get_registry
+
+        days = get_registry().keep_days_for(self.model_label)
+        return None if days is None else self.deleted_at + datetime.timedelta(days=days)
 
     @property
     def model(self):

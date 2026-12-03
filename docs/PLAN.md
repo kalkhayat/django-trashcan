@@ -32,6 +32,7 @@ delete for good from one admin page. Models don't need any changes.
 | D18 | Admin | One read-only "Trash items" page: filters by model, date and who deleted it, plus search. An item's page shows whether it can be restored (problems and warnings), every row grouped by model (first 50 per model), and the rows that will be linked again. Actions: "Restore selected items", "…with the items they need", and Django's delete for good. Every restore shows a confirmation page with each item's report first. |
 | D19 | Migrations | Until the first release, `0001_initial` is regenerated rather than adding migrations. |
 | D20 | Large deletes | A delete reads its rows once, in bulk, and splits them per root in memory by following the relations a delete spreads along (CASCADE, DB_CASCADE, multi-table parent links). Collecting each root again is only a fallback, for rows linked in a way it can't follow (generic relations). Two roots sharing a cascaded row end up in one entry. 100 posts with 2 comments each: 613 → 118 queries, mostly one insert per entry. Snapshots aren't compressed (PostgreSQL already compresses large `jsonb` values). An entry over `WARN_ROWS` rows (default 10,000; `None` turns it off) logs a `trashcan.large_item` warning. |
+| D21 | Expiry | An item stays `keep_days` of its root model when that model is listed and has one, otherwise `KEEP_DAYS` (default 30; `None` keeps items until deleted by hand). Computed when emptying, not stored, so a changed setting applies to items already in the trash. `trashcan.empty_trash(using=None, now=None, dry_run=False)`, `manage.py trashcan_empty [--dry-run] [--database]`, and an optional Celery task `trashcan.empty_trash` (`trashcan.tasks`). The admin shows the date each item goes. |
 | D15 | Datetimes | Snapshots keep microseconds: `DjangoJSONEncoder` alone cuts datetimes and times to milliseconds. |
 
 ## Problems to solve, one by one
@@ -72,7 +73,7 @@ Done (D12–D15): `src/trashcan/restoring.py`, `tests/test_restore.py`.
 15. ✅ **Permissions** (D17). Done: `permissions.py`.
 
 ### F. Operations
-16. **Expiry:** global and per-model `keep_days`, a `trashcan_empty` management command, and an optional Celery task.
+16. ✅ **Expiry** (D21). Done: `purge.py`, `management/commands/trashcan_empty.py`, `tasks.py`, `tests/test_expiry.py`.
 17. ✅ **Large cascades** (D20). Done: `capture.py`, `tests/test_large.py`. Still open: looking for parents in the trash on restore (D12) and `hard_delete` (8) scan entries in Python.
 18. **Several databases:** an entry lives in the same database as the deleted rows.
 19. **CI and release:** GitHub Actions already tests every supported Python × Django pair on SQLite, and Django 5.2 / 6.0 / 6.1 on PostgreSQL. Still to add: MySQL, and PyPI trusted publishing.

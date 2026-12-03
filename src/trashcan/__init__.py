@@ -10,6 +10,7 @@ __all__ = [
     "actor",
     "bypass",
     "check_restore",
+    "empty_trash",
     "restore",
 ]
 __version__ = "0.1.0.dev0"
@@ -24,7 +25,14 @@ _RESTORING = {
 }
 
 
+_PURGE = {"empty_trash"}
+
+
 def __getattr__(name):
+    if name in _PURGE:
+        from trashcan import purge
+
+        return getattr(purge, name)
     # Loaded on first use: the restore code needs the app registry to be ready.
     if name in _RESTORING:
         from trashcan import restoring
