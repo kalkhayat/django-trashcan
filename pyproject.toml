@@ -1,6 +1,6 @@
 [project]
 name = "django-trashcan"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "One recycle bin for your whole Django project: restore, or delete for good, anything the ORM deletes."
 readme = "README.md"
 license = "MIT"

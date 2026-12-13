@@ -7,7 +7,7 @@ the ORM (`obj.delete()`, `queryset.delete()`, the admin, or a cascade), django-t
 keeps a snapshot of it and everything deleted with it. Staff can then restore it, or
 delete it for good, from a single admin page. Your models don't change.
 
-> Status: pre-release (0.1.0 is not on PyPI yet). Supports Django 5.2 LTS, 6.0 and 6.1,
+> Status: 0.1.0, the first release. Supports Django 5.2 LTS, 6.0 and 6.1,
 > Python 3.11 to 3.14 (Django 6.x needs 3.12+), and SQLite, PostgreSQL and MySQL. Design
 > decisions are recorded in [docs/PLAN.md](docs/PLAN.md).
 
@@ -32,13 +32,8 @@ delete it for good, from a single admin page. Your models don't change.
 
 ## Setup
 
-Until the first release, install it from the repository. It is private for now, so
-this needs access to it:
-
 ```bash
-pip install "git+ssh://git@github.com/kalkhayat/django-trashcan.git"
-# or, from a clone:
-pip install -e path/to/django-trashcan
+pip install django-trashcan
 ```
 
 ```python
