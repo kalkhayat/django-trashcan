@@ -89,5 +89,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.1  # no floating major tags since v8
         with:
           python-version: "3.13"
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmysqlclient-dev pkg-config
+      # The runner image has these already: installing them only when missing keeps apt
+      # from upgrading the runner's own MySQL server, whose setup then fails.
+      - run: >-
+          dpkg -s libmysqlclient-dev pkg-config > /dev/null 2>&1 ||
+          { sudo apt-get update && sudo apt-get install -y --no-install-recommends libmysqlclient-dev pkg-config; }
       - run: uv run --with "Django~=${{ matrix.django }}.0" --with mysqlclient pytest -q
