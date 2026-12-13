@@ -41,6 +41,37 @@ def test_an_excluded_field_comes_back_as_its_default():
     assert not user.check_password("s3cret-value")  # they will need a new one
 
 
+@override_settings(TRASHCAN=USERS)
+def test_an_excluded_password_comes_back_unusable_with_a_warning():
+    user = User.objects.create_user("ada", password="s3cret-value")
+    pk = user.pk
+    user.delete()
+
+    report = TrashItem.objects.get().check_restore()
+    assert [w.code for w in report.warnings] == ["field_excluded"]
+    assert "new one" in report.warnings[0].message
+    trashcan.restore(TrashItem.objects.get())
+
+    user = User.objects.get(pk=pk)
+    assert user.password.startswith("!")  # as set_unusable_password() leaves it
+    assert not user.has_usable_password()
+
+
+@override_settings(
+    TRASHCAN={"MODELS": ["testapp.Post"], "EXCLUDE_FIELDS": {"testapp.Post": ["title"]}}
+)
+def test_another_excluded_field_comes_back_as_its_default_with_a_warning():
+    post = Post.objects.create(title="Secret title", slug="kept")
+    pk = post.pk
+    post.delete()
+
+    result = trashcan.restore(TrashItem.objects.get())
+
+    assert [w.code for w in result.warnings] == ["field_excluded"]
+    post = Post.objects.get(pk=pk)
+    assert (post.title, post.slug) == ("", "kept")
+
+
 def test_hard_delete_skips_the_trash_and_forgets_earlier_items():
     author = Author.objects.create(name="Ada")
     old = Post.objects.create(title="Old post", author=author)

@@ -67,7 +67,7 @@ Everything lives in one `TRASHCAN` dict. Only `MODELS` is needed.
 | Key              | Default          | What it does |
 |------------------|------------------|--------------|
 | `MODELS`         | `{}`             | The models whose deletes are kept. A dict of pattern → options, or a plain list of patterns. |
-| `EXCLUDE`        | see below        | Patterns never kept, even when `MODELS` matches them. |
+| `EXCLUDE`        | see below        | Patterns never kept, even when `MODELS` matches them, nor stored in other items. |
 | `KEEP_DAYS`      | `30`             | Days an item stays in the trash before `empty_trash()` deletes it for good. `None` keeps items until someone deletes them. |
 | `EXCLUDE_FIELDS` | `{}`             | `{"app.Model": ["field", ...]}`: columns never stored in the trash. |
 | `PURGE_FILES`    | `False`          | `True`: when an item is deleted for good, also delete its stored files that no live row still uses. |
@@ -100,7 +100,8 @@ TRASHCAN = {
 several patterns match a model, the most specific one gives its options: `"app.Model"`,
 then `"app.*"`, then `"*"`. The only model option is `keep_days`.
 
-**`EXCLUDE`** wins over `MODELS`. Its default, `trashcan.conf.DEFAULT_EXCLUDE`, keeps
+**`EXCLUDE`** wins over `MODELS`, and an excluded model's rows are left out of every
+trash item (see [How deletes are kept](#how-deletes-are-kept)). Its default, `trashcan.conf.DEFAULT_EXCLUDE`, keeps
 framework tables out when you list `"*"`: `admin.LogEntry`, `auth.Permission`,
 `contenttypes.*` and `sessions.*`. Setting `EXCLUDE` replaces that list, so extend it as
 above to keep those out too.
@@ -127,9 +128,15 @@ delete goes through. When a delete touches a listed model:
 
 Some details:
 
-- **Unlisted roots.** When an unlisted model's delete cascades into a listed model, the
-  item is kept anyway, and it holds the whole cascade, the unlisted root included. Once
-  an item is made, it holds every row of its cascade, including rows of excluded models.
+- **Unlisted models.** When an unlisted model's delete cascades into a listed model, the
+  item is kept anyway, and it holds the whole cascade, the unlisted root included. Rows
+  of unlisted models in a listed cascade are kept too, so a restore brings back
+  everything.
+- **Excluded models.** Rows of a model named in `EXCLUDE` are left out, and so are the
+  rows deleted only because of them: they are deleted for good. The item counts what was
+  left out (`snapshot["left_out"]`), and a restore warns about it. An excluded row is
+  still kept when a listed row below it needs it to be restored. A multi-table parent
+  row goes with its child: excluding `Place` does not drop a `Restaurant`'s place row.
 - **Unlinked rows.** Rows that `SET_NULL`, `SET_DEFAULT` or `SET()` change instead of
   deleting are recorded: the value they had, and the value the delete gave them. A
   restore links them again.
@@ -222,6 +229,8 @@ first, then puts back all of it or nothing:
 | `field_removed`  | a column removed since: its stored value is dropped |
 | `link_skipped`   | a many-to-many link to a row that is gone since is left out |
 | `relink_skipped` | an unlinked row changed since is left alone |
+| `field_excluded` | a column left out by `EXCLUDE_FIELDS` comes back as its default (a user's password comes back unusable) |
+| `rows_left_out`  | rows of an excluded model were deleted with it and will not come back |
 
 A snapshot is compared with the current models field by field, so an item can still be
 restored after migrations. A renamed field shows up as one field removed and one added.
@@ -267,11 +276,12 @@ A trashed row keeps its files, so a restore brings them back with it.
 ## Sensitive data
 
 - **`EXCLUDE_FIELDS`** keeps columns out of the trash. Each item records which columns
-  were left out. On restore they get the field's default, so an excluded
-  `auth.User.password` comes back empty: that user can't sign in until someone sets a new
-  password. Without this setting, the password hash is stored like any other column and
-  a restored user signs in as before. Note that anyone who may see an item can read its
-  stored values on its admin page.
+  were left out. On restore they get the field's default, with a `field_excluded`
+  warning. An excluded password of a user model (any `AbstractBaseUser`) comes back
+  *unusable*, as `set_unusable_password()` leaves it: the admin shows "No password set",
+  and the user needs a new password before they can sign in. Without this setting, the
+  password hash is stored like any other column and a restored user signs in as before.
+  Note that anyone who may see an item can read its stored values on its admin page.
 - **`trashcan.hard_delete(obj)`** deletes an object for good, skipping the trash, and
   then removes it from every trash item that holds it. Use it for requests to erase
   someone's data.

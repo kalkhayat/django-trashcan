@@ -76,6 +76,15 @@ class Registry:
     def is_listed(self, model):
         return self.options_for(model) is not None
 
+    def is_excluded(self, model):
+        """True if EXCLUDE names the model: its rows are left out of trash items, not
+        only kept from starting one (a model that is merely unlisted is still kept when
+        a listed delete cascades to it)."""
+        meta = model._meta.concrete_model._meta
+        return (
+            meta.label_lower in self.exclude or f"{meta.app_label}.*" in self.exclude
+        ) and not meta.auto_created
+
     def excluded_attnames(self, model):
         """Columns of `model` never kept in snapshots (EXCLUDE_FIELDS)."""
         names = self.exclude_fields.get(model._meta.label_lower)

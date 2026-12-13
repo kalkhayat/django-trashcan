@@ -297,6 +297,82 @@ def _group_by_collecting(collector, roots, deleted):
     return groups
 
 
+def _left_out(rows, registry):
+    """The rows not to keep: those of an EXCLUDE'd model, and the rows deleted only
+    because of them. An excluded row is kept after all when a listed row below it needs
+    it to be restored (as an unlisted root is). Rows joined by a multi-table parent link
+    are one unit, judged by its most derived model: a restaurant's place row goes with
+    the restaurant."""
+    if not registry.exclude:
+        return set()
+    unit = {key: key for key in rows}
+
+    def find(key):
+        while unit[key] != key:
+            unit[key] = unit[unit[key]]
+            key = unit[key]
+        return key
+
+    parents_of = defaultdict(set)  # row: the rows it is deleted because of
+    has_child_link = set()  # rows another row of their unit is a child of
+    lookups = {}
+    for key, row in rows.items():
+        model = key[0]
+        pk_attname = model._meta.pk.attname
+        for field, target, attname, parent_link in _links(model):
+            value = row["pk"] if field.attname == pk_attname else row["fields"].get(field.attname)
+            if value is None:
+                continue
+            if attname == "pk":
+                other = (target, value)
+            else:
+                if (target, attname) not in lookups:
+                    lookups[(target, attname)] = {
+                        r["fields"].get(attname): k for k, r in rows.items() if k[0] is target
+                    }
+                other = lookups[(target, attname)].get(value)
+            if other is None or other == key or other not in rows:
+                continue
+            if parent_link:
+                unit[find(other)] = find(key)
+                has_child_link.add(other)
+            else:
+                parents_of[key].add(other)
+
+    members = defaultdict(set)
+    for key in rows:
+        members[find(key)].add(key)
+    excluded, listed = set(), set()
+    for top, keys in members.items():
+        derived = next((k for k in keys if k not in has_child_link), top)
+        if registry.is_excluded(derived[0]):
+            excluded.add(top)
+        elif any(registry.is_listed(k[0]) for k in keys):
+            listed.add(top)
+
+    children = defaultdict(set)  # unit: units deleted because of it
+    for key, parents in parents_of.items():
+        for parent in parents:
+            if find(parent) != find(key):
+                children[find(parent)].add(find(key))
+
+    def below(start):
+        seen, stack = set(), [start]
+        while stack:
+            for child in children[stack.pop()]:
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return seen
+
+    dropped = set()
+    for top in excluded:
+        under = below(top)
+        if not (under & listed):
+            dropped |= {top} | under
+    return {key for top in dropped for key in members[top]}
+
+
 def _group(collector):
     """(rows, [(root or None, {(model, pk)})]): each deleted row in exactly one group."""
     roots = _roots(collector)
@@ -481,6 +557,14 @@ def _excluded(registry, keys):
     return excluded
 
 
+def _count_by_model(keys):
+    """{model label: rows} left out of an item by EXCLUDE."""
+    counts = defaultdict(int)
+    for model, _pk in keys:
+        counts[model._meta.label_lower] += 1
+    return dict(sorted(counts.items()))
+
+
 def _user_name(user):
     if user is None:
         return ""
@@ -501,7 +585,9 @@ def _save_items(collector):
     target_attnames = {key[1] for key in map(_owner_key, unlinked)} - {"pk"}
     owners = {}  # deleted row key: its entry
     items, kept = [], set()
-    for root, rows in groups:
+    left_out = _left_out(all_rows, registry)
+    for root, group_rows in groups:
+        rows = group_rows - left_out
         if not any(registry.is_listed(model) for model, _pk in rows):
             continue  # nothing listed in this root's cascade: deleted for good
         keys = sorted(rows, key=lambda k: (k[0]._meta.label_lower, str(k[1])))
@@ -523,6 +609,7 @@ def _save_items(collector):
                 "rows": snapshot_rows,
                 "unlinked": [],
                 "excluded": _excluded(registry, keys),
+                "left_out": _count_by_model(group_rows & left_out),
             },
             row_count=len(snapshot_rows),
             database=using,

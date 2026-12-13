@@ -20,5 +20,8 @@ First release.
 - Stored files are kept until an item is deleted for good, with django-cleanup
   handled; `PURGE_FILES` deletes them then.
 - `EXCLUDE_FIELDS`, `trashcan.hard_delete()` and `trashcan.forget()` for sensitive data.
+  An excluded user password comes back unusable; restores warn about excluded fields.
+- Rows of `EXCLUDE`d models, and rows deleted only because of them, are left out of
+  trash items and counted; a restore warns about them.
 - Several databases: an item lives with its rows.
 - Django 5.2, 6.0 and 6.1; Python 3.11 to 3.14; SQLite, PostgreSQL and MySQL.

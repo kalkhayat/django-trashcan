@@ -69,7 +69,7 @@ The seed deletes a few objects, so the trash has something in it from the start:
 | Reused slug             | a new product took its slug: the restore is refused and says why |
 | Trashed category        | its banner moved to "Uncategorised"; a restore moves it back     |
 | Trashed zoo row A and B | a queryset delete makes one item per row                         |
-| leaver (user)           | its customer went with it; once restored, the password and national ID are empty |
+| leaver (user)           | its customer went with it; once restored, the password is unusable and the national ID empty |
 | Expired product         | 90 days old: `sandbox/manage.sh trashcan_empty` deletes it for good |
 | Trashed folder          | Django 6.1 database cascade; the shortcut is unlinked            |
 | Trashed archive entry   | in the `archive` database                                        |
@@ -82,8 +82,8 @@ The seed deletes a few objects, so the trash has something in it from the start:
 - Delete a product, then its brand, then restore only the product. It needs its brand,
   so the restore is refused unless you choose "Restore with parents".
 - Sign in as `clerk`: brand items don't appear in its list.
-- Delete a PageView row on its own: it is excluded, so it is deleted for good. When a
-  product's delete cascades to its PageView rows, the product's item does include them.
+- PageView is excluded: deleting one is for good, and a product's item leaves its page
+  views out (the restore report says how many).
 - Run raw SQL (`sandbox/manage.sh dbshell`) or `queryset.update()`: neither is caught.
 - Look at the snapshot of "Trashed brand" in the admin (`sandbox/manage.sh shell`, then
   `TrashItem.objects.get(label="Trashed brand").snapshot`).

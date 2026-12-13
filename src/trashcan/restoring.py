@@ -104,6 +104,14 @@ def _relations(model):
     ]
 
 
+def _is_user_model(model):
+    try:
+        from django.contrib.auth.base_user import AbstractBaseUser
+    except ImportError:  # pragma: no cover
+        return False
+    return issubclass(model, AbstractBaseUser)
+
+
 def _verbose(model):
     return str(model._meta.verbose_name)
 
@@ -135,6 +143,14 @@ class _Plan:
                 row = self._load_row(item, raw)
                 if row is not None:
                     self.rows.append(row)
+            for label, count in item.snapshot.get("left_out", {}).items():
+                self.warn(
+                    "rows_left_out",
+                    f"{count} {label} row{'s' if count != 1 else ''} deleted with "
+                    f"{item.label!r} {'were' if count != 1 else 'was'} not kept (EXCLUDE), "
+                    f"so {'they' if count != 1 else 'it'} will not come back.",
+                    label,
+                )
 
     def _load_row(self, item, raw):
         label = raw["model"]
@@ -169,6 +185,8 @@ class _Plan:
                     raw["pk"],
                 )
         excluded = set(item.snapshot.get("excluded", {}).get(label, ()))
+        for attname in sorted(excluded & set(by_attname)):
+            values[attname] = self._excluded_value(model, by_attname[attname], label)
         for attname, model_field in by_attname.items():
             if model_field.primary_key or attname in raw["fields"] or attname in excluded:
                 continue  # an excluded column comes back as the model's default
@@ -187,6 +205,29 @@ class _Plan:
             self.problem("value_invalid", f"The stored id {raw['pk']!r} of {label} is invalid.")
             return None
         return _Row(item, model, pk, values, bool(meta.auto_created))
+
+    def _excluded_value(self, model, model_field, label):
+        attname = model_field.attname
+        """What an EXCLUDE_FIELDS column comes back as: a user's password unusable (as
+        set_unusable_password() makes it), anything else the field's default."""
+        if attname == "password" and _is_user_model(model):
+            from django.contrib.auth.hashers import make_password
+
+            self.warn(
+                "field_excluded",
+                f"{label}.password was not kept (EXCLUDE_FIELDS): restored users have no "
+                f"usable password and need a new one before they can sign in.",
+                label,
+                once=(label, attname, "excluded"),
+            )
+            return make_password(None)
+        self.warn(
+            "field_excluded",
+            f"{label}.{attname} was not kept (EXCLUDE_FIELDS): it comes back as its default.",
+            label,
+            once=(label, attname, "excluded"),
+        )
+        return model_field.get_default()
 
     # --- checks
 
