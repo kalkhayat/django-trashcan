@@ -1,0 +1,4 @@
+# Made by reset.sh: the databases, the uploaded files, and migrations for the Django in use.
+*.sqlite3
+media/
+shop/migrations/0*.py

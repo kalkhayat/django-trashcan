@@ -1,0 +1,25 @@
+# Databases for the sandbox, on ports that leave your own alone. Local use only.
+#   DB=postgres sandbox/reset.sh    or    DB=mysql sandbox/reset.sh
+name: trashcan-sandbox
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: sandbox
+      POSTGRES_USER: sandbox
+      POSTGRES_PASSWORD: sandbox
+    ports: ["127.0.0.1:5440:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sandbox"]
+      interval: 2s
+      retries: 30
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: sandbox
+      MYSQL_ROOT_PASSWORD: sandbox
+    ports: ["127.0.0.1:3320:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-psandbox"]
+      interval: 2s
+      retries: 60
